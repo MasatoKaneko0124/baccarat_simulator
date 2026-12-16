@@ -59,7 +59,7 @@ class SimulatorConfig {
     this.noCommission = false,
     this.bankerCommission = 0.05,
     this.tiePayout = 8,
-    this.betTarget = BetTargetPreset.bankerFixed,
+    this.betTarget = BetTargetPreset.playerFixed,
     this.casinoPreset = CasinoPreset.paradiseCity,
   });
 
@@ -212,7 +212,7 @@ class SimulatorConfig {
       betTarget: enumValue(
         BetTargetPreset.values,
         json['betTarget'],
-        BetTargetPreset.bankerFixed,
+        BetTargetPreset.playerFixed,
       ),
       casinoPreset: enumValue(
         CasinoPreset.values,

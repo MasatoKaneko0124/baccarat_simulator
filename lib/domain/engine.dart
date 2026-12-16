@@ -388,11 +388,22 @@ class SimulationEngine {
           reason = SessionEndReason.maxBetLoss;
         } else {
           lossStep = transition.nextLossStep;
-          if (transition.startNewShoe) {
+          if (transition.moveToNewTable) {
+            tableMoves++;
+            shoeIndex = 0;
+            shoe = _newShoe(config, sessionIndex, tableMoves, shoeIndex);
+          } else if (transition.startNewShoe) {
             shoeIndex++;
             shoe = _newShoe(config, sessionIndex, tableMoves, shoeIndex);
           }
         }
+      }
+
+      if (reason == null &&
+          transition.moveToNewTable &&
+          config.maxTableMoves != null &&
+          tableMoves >= config.maxTableMoves!) {
+        reason = SessionEndReason.maxTableMoves;
       }
 
       if (reason != null) break;

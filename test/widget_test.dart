@@ -13,6 +13,12 @@ void main() {
     expect(find.text('シミュレーション条件'), findsOneWidget);
     expect(find.text('利益目標（+ユニット）'), findsOneWidget);
     await tester.scrollUntilVisible(
+      find.text('ベット先'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('プレイヤー固定'), findsOneWidget);
+    await tester.scrollUntilVisible(
       find.text('シミュレーション実行'),
       250,
       scrollable: find.byType(Scrollable).first,

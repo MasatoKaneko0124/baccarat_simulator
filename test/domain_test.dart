@@ -210,6 +210,61 @@ void main() {
       );
     });
 
+    test('Stage 2突入時は卓移動して新シューを開始し、16を繰り越す', () {
+      final transition = settle(
+        step: 3,
+        outcome: HandOutcome.bankerWin,
+        won: false,
+      );
+      expect(transition.stageAtBet, StrategyStage.stage1);
+      expect(transition.nextLossStep, 4);
+      expect(stageForStep(transition.nextLossStep), StrategyStage.stage2);
+      expect(transition.moveToNewTable, isTrue);
+      expect(transition.startNewShoe, isTrue);
+      expect(
+        betForStep(
+          step: transition.nextLossStep,
+          baseUnit: 1,
+          multiplier: 2,
+          maxBet: 256,
+          maxSteps: 8,
+        ),
+        16,
+      );
+    });
+
+    test('Stage 3突入時は卓移動して新シューを開始し、256を繰り越す', () {
+      final transition = settle(
+        step: 7,
+        outcome: HandOutcome.bankerWin,
+        won: false,
+      );
+      expect(transition.stageAtBet, StrategyStage.stage2);
+      expect(transition.nextLossStep, 8);
+      expect(stageForStep(transition.nextLossStep), StrategyStage.stage3);
+      expect(transition.moveToNewTable, isTrue);
+      expect(transition.startNewShoe, isTrue);
+      expect(
+        betForStep(
+          step: transition.nextLossStep,
+          baseUnit: 1,
+          multiplier: 2,
+          maxBet: 256,
+          maxSteps: 8,
+        ),
+        256,
+      );
+
+      final endedOnTransition = settle(
+        step: 7,
+        outcome: HandOutcome.bankerWin,
+        won: false,
+        shoeEnded: true,
+      );
+      expect(endedOnTransition.moveToNewTable, isTrue);
+      expect(endedOnTransition.startNewShoe, isTrue);
+    });
+
     test('Stage 2勝利で卓移動と新シュー、Stage 1勝利は同卓・同シュー', () {
       final stage2 = settle(step: 4, outcome: HandOutcome.bankerWin, won: true);
       expect(stage2.moveToNewTable, isTrue);
@@ -348,6 +403,18 @@ void main() {
       );
       expect(SimulatorConfig.decodeShared('invalid'), isNull);
     });
+
+    test('デフォルトとベット先のJSONフォールバックはプレイヤー固定', () {
+      expect(const SimulatorConfig().betTarget, BetTargetPreset.playerFixed);
+      expect(
+        SimulatorConfig.fromJson({}).betTarget,
+        BetTargetPreset.playerFixed,
+      );
+      expect(
+        SimulatorConfig.fromJson({'betTarget': 'unknown'}).betTarget,
+        BetTargetPreset.playerFixed,
+      );
+    });
   });
 
   test('長期の8デッキ頻度は理論値に近い', () {
@@ -399,6 +466,101 @@ void main() {
       results[0].result.sessions.map((item) => item.netResult),
       results[1].result.sessions.map((item) => item.netResult),
     );
+  });
+
+  group('Stage突入時の卓移動', () {
+    const seed = 442;
+
+    test('4連敗後、Stage 2を16で新卓の新シューから始める', () async {
+      final result = await const SimulationEngine().run(
+        const SimulatorConfig(
+          masterSeed: seed,
+          sessionCount: 1,
+          initialBankroll: 10000,
+          profitTarget: 10000,
+          maxHands: 5,
+        ),
+      );
+      final stage2Hand = result.details[4];
+      expect(
+        result.details
+            .take(4)
+            .every((row) => row.outcome == HandOutcome.bankerWin),
+        isTrue,
+      );
+      expect(result.details.take(4).map((row) => row.bet), [1, 2, 4, 8]);
+      expect(stage2Hand.stage, StrategyStage.stage2);
+      expect(stage2Hand.bet, 16);
+      expect(stage2Hand.tableMoves, 1);
+      expect(stage2Hand.shoe, 1);
+      expect(result.sessions.single.tableMoves, 1);
+    });
+
+    test('Stage突入とシュー終了が重なっても新卓のシューを1つだけ作る', () async {
+      final result = await const SimulationEngine().run(
+        const SimulatorConfig(
+          masterSeed: seed,
+          sessionCount: 1,
+          initialBankroll: 10000,
+          profitTarget: 10000,
+          maxHands: 5,
+          cutCardFromEnd: 392,
+          zeroValueBurnCards: 0,
+        ),
+      );
+      final stage2Hand = result.details[4];
+      expect(
+        result.details
+            .take(4)
+            .every(
+              (row) => row.outcome == HandOutcome.bankerWin && row.shoe == 1,
+            ),
+        isTrue,
+      );
+      expect(stage2Hand.stage, StrategyStage.stage2);
+      expect(stage2Hand.tableMoves, 1);
+      expect(stage2Hand.shoe, 1);
+    });
+
+    test('8連敗後、Stage 3を256で新卓の新シューから始める', () async {
+      final result = await const SimulationEngine().run(
+        const SimulatorConfig(
+          masterSeed: seed,
+          sessionCount: 1,
+          initialBankroll: 10000,
+          profitTarget: 10000,
+          maxHands: 9,
+        ),
+      );
+      final stage3Hand = result.details[8];
+      expect(
+        result.details
+            .take(8)
+            .every((row) => row.outcome == HandOutcome.bankerWin),
+        isTrue,
+      );
+      expect(stage3Hand.stage, StrategyStage.stage3);
+      expect(stage3Hand.bet, 256);
+      expect(stage3Hand.tableMoves, 2);
+      expect(stage3Hand.shoe, 1);
+      expect(result.sessions.single.tableMoves, 2);
+    });
+
+    test('Stage突入移動で上限に達したらその時点で終了する', () async {
+      final result = await const SimulationEngine().run(
+        const SimulatorConfig(
+          masterSeed: seed,
+          sessionCount: 1,
+          initialBankroll: 10000,
+          profitTarget: 10000,
+          maxHands: 10,
+          maxTableMoves: 1,
+        ),
+      );
+      expect(result.sessions.single.handCount, 4);
+      expect(result.sessions.single.tableMoves, 1);
+      expect(result.sessions.single.endReason, SessionEndReason.maxTableMoves);
+    });
   });
 
   test('詳細ログをCSVに書き出せる', () async {

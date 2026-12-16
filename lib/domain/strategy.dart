@@ -66,12 +66,14 @@ StrategyTransition settleStrategyStep({
         maxSteps: maxSteps,
       ) &&
       maxBetLossAction == MaxBetLossAction.stopSession;
+  final nextLossStep = lossStep < maxSteps ? lossStep + 1 : maxSteps;
+  final moveToNewTable = stageForStep(nextLossStep).index > stage.index;
   return StrategyTransition(
     stageAtBet: stage,
-    nextLossStep: lossStep < maxSteps ? lossStep + 1 : maxSteps,
+    nextLossStep: nextLossStep,
     cycleCompleted: false,
-    moveToNewTable: false,
-    startNewShoe: shoeEnded,
+    moveToNewTable: moveToNewTable,
+    startNewShoe: moveToNewTable || shoeEnded,
     stopAfterMaxBetLoss: stopAtMaximum,
   );
 }
