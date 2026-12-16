@@ -89,6 +89,8 @@ class SessionRecord {
     required this.netResult,
     required this.handCount,
     required this.tableMoves,
+    required this.cycleCount,
+    required this.cumulativeProfitBeforeBankruptcy,
     required this.endReason,
     required this.details,
   });
@@ -97,6 +99,8 @@ class SessionRecord {
   final double netResult;
   final int handCount;
   final int tableMoves;
+  final int cycleCount;
+  final double? cumulativeProfitBeforeBankruptcy;
   final SessionEndReason endReason;
   final List<DetailedHandLog> details;
 }
@@ -123,7 +127,12 @@ class SimulationResult {
     required this.bankruptcyRate,
     required this.otherTerminationRate,
     required this.expectedNetResult,
+    required this.averageFinalNetResult,
     required this.averageHands,
+    required this.medianHands,
+    required this.averageCycles,
+    required this.averageCumulativeProfit,
+    required this.runUntilBankruptcy,
     required this.averageTableMoves,
     required this.targetReached95Ci,
     required this.expectedNet95Ci,
@@ -140,7 +149,12 @@ class SimulationResult {
   final double bankruptcyRate;
   final double otherTerminationRate;
   final double expectedNetResult;
+  final double averageFinalNetResult;
   final double averageHands;
+  final double medianHands;
+  final double averageCycles;
+  final double averageCumulativeProfit;
+  final bool runUntilBankruptcy;
   final double averageTableMoves;
   final ConfidenceInterval targetReached95Ci;
   final ConfidenceInterval expectedNet95Ci;
@@ -209,7 +223,7 @@ class SimulationEngine {
       }
     }
     final cancelled = cancellationToken?.isCancelled ?? false;
-    return _summarize(config.sessionCount, records, cancelled);
+    return _summarize(config, records, cancelled);
   }
 
   Future<List<ComparisonResult>> runComparisons(
@@ -266,7 +280,7 @@ class SimulationEngine {
         reason = SessionEndReason.bankruptcy;
         break;
       }
-      if (balance >= config.initialBankroll + config.profitTarget) {
+      if (!config.runUntilBankruptcy && balance >= config.initialBankroll + config.profitTarget) {
         reason = SessionEndReason.profitTarget;
         break;
       }
@@ -407,7 +421,7 @@ class SimulationEngine {
       }
 
       if (reason != null) break;
-      if (balance >= config.initialBankroll + config.profitTarget) {
+      if (!config.runUntilBankruptcy && balance >= config.initialBankroll + config.profitTarget) {
         reason = SessionEndReason.profitTarget;
       } else if (balance <= 0) {
         reason = SessionEndReason.bankruptcy;
@@ -425,11 +439,31 @@ class SimulationEngine {
       }
     }
 
+    final netResult = balance - config.initialBankroll;
+    var bankruptcyLossSeries = 0.0;
+    for (var step = 0; step <= config.maxSteps; step++) {
+      bankruptcyLossSeries += betForStep(
+        step: step,
+        baseUnit: config.baseUnit,
+        multiplier: config.multiplier,
+        maxBet: config.maxBet,
+        maxSteps: config.maxSteps,
+      );
+    }
+    final endedByBankruptcy =
+        reason == SessionEndReason.bankruptcy ||
+        reason == SessionEndReason.maxBetLoss;
+    final cumulativeProfitBeforeBankruptcy =
+        config.runUntilBankruptcy && endedByBankruptcy
+        ? netResult + bankruptcyLossSeries
+        : null;
     return SessionRecord(
       finalBalance: balance,
-      netResult: balance - config.initialBankroll,
+      netResult: netResult,
       handCount: hands,
       tableMoves: tableMoves,
+      cycleCount: completedCycles + (config.runUntilBankruptcy && endedByBankruptcy ? 1 : 0),
+      cumulativeProfitBeforeBankruptcy: cumulativeProfitBeforeBankruptcy,
       endReason: reason,
       details: List.unmodifiable(details),
     );
@@ -448,7 +482,7 @@ class SimulationEngine {
   );
 
   SimulationResult _summarize(
-    int requested,
+    SimulatorConfig config,
     List<SessionRecord> sessions,
     bool cancelled,
   ) {
@@ -469,6 +503,22 @@ class SimulationEngine {
     final handsMean = count == 0
         ? 0.0
         : sessions.fold<int>(0, (sum, item) => sum + item.handCount) / count;
+    final cyclesMean = count == 0
+        ? 0.0
+        : sessions.fold<int>(0, (sum, item) => sum + item.cycleCount) / count;
+    final sortedHands = sessions.map((item) => item.handCount).toList()..sort();
+    final medianHands = count == 0
+        ? 0.0
+        : count.isOdd
+        ? sortedHands[count ~/ 2].toDouble()
+        : (sortedHands[count ~/ 2 - 1] + sortedHands[count ~/ 2]) / 2;
+    final cumulativeProfits = sessions
+        .map((session) => session.cumulativeProfitBeforeBankruptcy)
+        .whereType<double>()
+        .toList();
+    final cumulativeProfitMean = cumulativeProfits.isEmpty
+        ? 0.0
+        : cumulativeProfits.reduce((a, b) => a + b) / cumulativeProfits.length;
     final movesMean = count == 0
         ? 0.0
         : sessions.fold<int>(0, (sum, item) => sum + item.tableMoves) / count;
@@ -495,13 +545,18 @@ class SimulationEngine {
     final histogram = histogramCounts.entries.toList()
       ..sort((a, b) => a.key.compareTo(b.key));
     return SimulationResult(
-      requestedSessions: requested,
+      requestedSessions: config.sessionCount,
       completedSessions: count,
       wasCancelled: cancelled,
       targetReachedRate: targetRate,
       bankruptcyRate: count == 0 ? 0 : bankruptcies / count,
       otherTerminationRate: count == 0 ? 0 : other / count,
       expectedNetResult: mean,
+      averageFinalNetResult: mean,
+      averageCycles: cyclesMean,
+      medianHands: medianHands,
+      averageCumulativeProfit: cumulativeProfitMean,
+      runUntilBankruptcy: config.runUntilBankruptcy,
       averageHands: handsMean,
       averageTableMoves: movesMean,
       targetReached95Ci: targetInterval,
