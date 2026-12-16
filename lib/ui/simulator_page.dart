@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -10,7 +11,8 @@ import '../domain/engine.dart';
 import '../domain/strategy.dart';
 
 class SimulatorPage extends StatefulWidget {
-  const SimulatorPage({super.key});
+  const SimulatorPage({super.key, this.onHome});
+  final VoidCallback? onHome;
 
   @override
   State<SimulatorPage> createState() => _SimulatorPageState();
@@ -362,6 +364,12 @@ class _SimulatorPageState extends State<SimulatorPage> {
         backgroundColor: const Color(0xff10253d),
         foregroundColor: Colors.white,
         actions: [
+          if (widget.onHome != null)
+            IconButton(
+              tooltip: 'ホームへ戻る',
+              onPressed: widget.onHome,
+              icon: const Icon(Icons.home_outlined),
+            ),
           IconButton(
             tooltip: '条件を保存',
             onPressed: _saveCondition,
@@ -1138,3 +1146,468 @@ class _VersionTag extends StatelessWidget {
 String _percent(double value) => '${(value * 100).toStringAsFixed(2)}%';
 String _money(double value) =>
     '${value >= 0 ? '+' : ''}${value.toStringAsFixed(2)}';
+class HomePage extends StatelessWidget {
+  const HomePage({super.key});
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: const Color(0xfff4f6f8),
+    appBar: AppBar(
+      title: const Text("Baccarat Lab"),
+      backgroundColor: const Color(0xff10253d),
+      foregroundColor: Colors.white,
+    ),
+    body: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 760),
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 36, 20, 48),
+          children: [
+            Container(
+              padding: const EdgeInsets.all(28),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(24),
+                gradient: const LinearGradient(
+                  colors: [Color(0xff153454), Color(0xff235276)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+              ),
+              child: const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text("Baccarat Lab", style: TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.w800)),
+                  SizedBox(height: 12),
+                  Text("バカラ戦略シミュレーター", style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w700)),
+                  SizedBox(height: 8),
+                  Text("戦略と予算を選んで、シミュレーション結果を確認できます。", style: TextStyle(color: Color(0xffd9e7f2), fontSize: 15)),
+                ],
+              ),
+            ),
+            const SizedBox(height: 28),
+            _HomeAction(
+              title: "簡単シミュレーション",
+              description: "4ステップで条件を選んで実行します",
+              icon: Icons.bolt,
+              primary: true,
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => SimpleWizardPage(onHome: () => Navigator.of(context).pop()),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            _HomeAction(
+              title: "詳細シミュレーション",
+              description: "資金・カジノ手順・実行条件を細かく設定します",
+              icon: Icons.tune,
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => SimulatorPage(onHome: () => Navigator.of(context).pop()),
+                ),
+              ),
+            ),
+            const SizedBox(height: 30),
+            const Text("シミュレーションは検証用です。実際のゲーム結果を予測するものではありません。", textAlign: TextAlign.center, style: TextStyle(color: Color(0xff667085), fontSize: 12)),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+class _HomeAction extends StatelessWidget {
+  const _HomeAction({
+    required this.title,
+    required this.description,
+    required this.icon,
+    required this.onTap,
+    this.primary = false,
+  });
+  final String title;
+  final String description;
+  final IconData icon;
+  final VoidCallback onTap;
+  final bool primary;
+  @override
+  Widget build(BuildContext context) => Card(
+    elevation: 0,
+    margin: EdgeInsets.zero,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(18),
+      side: BorderSide(color: primary ? const Color(0xff176b62) : const Color(0xffd6dee5), width: primary ? 2 : 1),
+    ),
+    child: InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(18),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
+        child: Row(
+          children: [
+            Icon(icon, size: 34, color: const Color(0xff176b62)),
+            const SizedBox(width: 18),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 5),
+                  Text(description, style: const TextStyle(color: Color(0xff667085))),
+                ],
+              ),
+            ),
+            const Icon(Icons.arrow_forward_ios, size: 18),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+class _WizardBudget {
+  const _WizardBudget(this.title, this.description, this.bankroll, this.maxBet, this.maxSteps, {this.bankruptcy = false});
+  final String title;
+  final String description;
+  final int bankroll;
+  final int maxBet;
+  final int maxSteps;
+  final bool bankruptcy;
+}
+const _wizardBudgets = [
+  _WizardBudget("予算255", "8連敗まで許容 / 最大ベット128ユニット", 255, 128, 7),
+  _WizardBudget("予算511", "9連敗まで許容 / 最大ベット256ユニット", 511, 256, 8),
+  _WizardBudget("予算1023", "10連敗まで許容 / 最大ベット512ユニット", 1023, 512, 9),
+  _WizardBudget("破産するまで実行", "目標なし / 最大ベット256 / 9連敗で終了", 511, 256, 8, bankruptcy: true),
+];
+class SimpleWizardPage extends StatefulWidget {
+  const SimpleWizardPage({super.key, required this.onHome});
+  final VoidCallback onHome;
+  @override
+  State<SimpleWizardPage> createState() => _SimpleWizardPageState();
+}
+class _SimpleWizardPageState extends State<SimpleWizardPage> {
+  final _engine = const SimulationEngine();
+  BetTargetPreset? _strategy;
+  _WizardBudget? _budget;
+  int? _target;
+  int _step = 0;
+  SimulationResult? _result;
+  CancellationToken? _token;
+  int? _seed;
+  double _progress = 0;
+  bool _running = false;
+  int get _stepCount => _budget?.bankruptcy == true ? 3 : 4;
+  int get _displayStep => _step == 3 ? _stepCount : _step + 1;
+  void _back() {
+    if (_step == 0) {
+      widget.onHome();
+      return;
+    }
+    setState(() => _step = _step == 3
+        ? (_budget?.bankruptcy == true ? 1 : 2)
+        : _step - 1);
+  }
+  Future<void> _run() async {
+    final budget = _budget;
+    final strategy = _strategy;
+    if (budget == null || strategy == null) return;
+    final seed = Random.secure().nextInt(0x100000000);
+    final isBankruptcy = budget.bankruptcy;
+    // 1+2+4+...+256 = 511 units; nine consecutive losses end a session.
+    final config = presetConfig(
+      CasinoPreset.paradiseCity,
+      SimulatorConfig(
+        masterSeed: seed,
+        sessionCount: 10000,
+        initialBankroll: budget.bankroll,
+        profitTarget: isBankruptcy ? 1 : (_target ?? 50),
+        baseUnit: 1,
+        multiplier: 2,
+        maxBet: budget.maxBet,
+        maxSteps: budget.maxSteps,
+        maxHands: isBankruptcy ? 1000000 : null,
+        maxBetLossAction: MaxBetLossAction.stopSession,
+        insufficientFundsAction: InsufficientFundsAction.stopSession,
+        betTarget: strategy,
+        runUntilBankruptcy: isBankruptcy,
+        casinoPreset: CasinoPreset.paradiseCity,
+      ),
+    );
+    final token = CancellationToken();
+    setState(() {
+      _running = true;
+      _progress = 0;
+      _seed = seed;
+      _token = token;
+    });
+    try {
+      final result = await _engine.run(
+        config,
+        cancellationToken: token,
+        onProgress: (done, total) {
+          if (mounted) setState(() => _progress = done / total);
+        },
+      );
+      if (mounted) setState(() => _result = result);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("実行できませんでした: $error")));
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _running = false;
+          _token = null;
+        });
+      }
+    }
+  }
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    backgroundColor: const Color(0xfff4f6f8),
+    appBar: AppBar(
+      title: Text(_result == null ? "簡単シミュレーション" : "シミュレーション結果"),
+      backgroundColor: const Color(0xff10253d),
+      foregroundColor: Colors.white,
+      leading: IconButton(tooltip: "ホームへ戻る", onPressed: widget.onHome, icon: const Icon(Icons.home_outlined)),
+    ),
+    body: Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 860),
+        child: _result == null ? _wizardBody() : _resultBody(_result!),
+      ),
+    ),
+  );
+  Widget _wizardBody() => ListView(
+    padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
+    children: [
+      Card(
+        elevation: 0,
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text("ステップ $_displayStep / $_stepCount", style: const TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 10),
+              LinearProgressIndicator(value: _displayStep / _stepCount),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 18),
+      if (_step > 0)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(onPressed: _running ? null : _back, icon: const Icon(Icons.arrow_back), label: const Text("戻る")),
+        ),
+      if (_step == 0) _strategyStep(),
+      if (_step == 1) _budgetStep(),
+      if (_step == 2) _targetStep(),
+      if (_step == 3) _confirmStep(),
+    ],
+  );
+  Widget _strategyStep() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      const Text("戦略を選んでください", style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 14),
+      for (final value in BetTargetPreset.values)
+        _choice(value.japanese, _strategyDescription(value), Icons.casino_outlined, () => setState(() {
+          _strategy = value;
+          _step = 1;
+        })),
+    ],
+  );
+  String _strategyDescription(BetTargetPreset value) => switch (value) {
+    BetTargetPreset.playerFixed => "毎回プレイヤーに賭けます",
+    BetTargetPreset.bankerFixed => "毎回バンカーに賭けます",
+    BetTargetPreset.random => "毎回ランダムに選びます",
+    BetTargetPreset.alternating => "プレイヤーとバンカーを交互に選びます",
+    BetTargetPreset.previousWinner => "前のハンドの勝者に賭けます",
+    BetTargetPreset.previousLoser => "前のハンドの敗者に賭けます",
+  };
+  Widget _budgetStep() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      const Text("予算を選んでください", style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 14),
+      for (final budget in _wizardBudgets)
+        _choice(budget.title, budget.description, budget.bankruptcy ? Icons.all_inclusive : Icons.account_balance_wallet_outlined, () => setState(() {
+          _budget = budget;
+          _target = null;
+          _step = budget.bankruptcy ? 3 : 2;
+        })),
+    ],
+  );
+  Widget _targetStep() => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      const Text("利益目標を選んでください", style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 14),
+      for (final target in const [50, 100, 200, 511])
+        _choice("+$targetユニット", "目標に到達した時点で1セッションを終了します", Icons.flag_outlined, () => setState(() {
+          _target = target;
+          _step = 3;
+        })),
+    ],
+  );
+  Widget _confirmStep() {
+    final budget = _budget!;
+    final strategy = _strategy!;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text("条件を確認してください", style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 14),
+        _summary("戦略", strategy.japanese, 0),
+        _summary("予算", budget.bankruptcy ? "破産するまで実行" : budget.bankroll.toString() + "ユニット", 1),
+        if (!budget.bankruptcy) _summary("利益目標", "+" + (_target ?? 50).toString() + "ユニット", 2),
+        _summary("最大ベット", budget.maxBet.toString() + "ユニット", 1),
+        _summary("セッション数", "10,000", 1),
+        _summary("カジノ手順", "Paradise City風", 1),
+        _summary("シード", "実行時に自動生成して結果に表示", 1),
+        _summary("Stage", "Stage 1: 1〜4 / Stage 2: 5〜8 / Stage 3: 9以降", 1),
+        if (budget.bankruptcy)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(14, 0, 14, 12),
+            child: Text("最大ベット256、9連敗（損失511ユニット相当）で破産と判定します。", style: TextStyle(color: Color(0xff667085))),
+          ),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            onPressed: _running ? null : _run,
+            icon: const Icon(Icons.play_arrow),
+            label: const Text("シミュレーションを実行"),
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xff176b62), padding: const EdgeInsets.symmetric(vertical: 18), textStyle: const TextStyle(fontSize: 17)),
+          ),
+        ),
+        if (_running) ...[
+          const SizedBox(height: 16),
+          LinearProgressIndicator(value: _progress == 0 ? null : _progress),
+          const SizedBox(height: 8),
+          Text("進捗 " + (_progress * 100).toStringAsFixed(1) + "%"),
+          TextButton.icon(onPressed: () => _token?.cancel(), icon: const Icon(Icons.stop_circle_outlined), label: const Text("キャンセル")),
+        ],
+      ],
+    );
+  }
+  Widget _summary(String label, String value, int step) => Card(
+    elevation: 0,
+    margin: const EdgeInsets.only(bottom: 8),
+    child: InkWell(
+      onTap: _running ? null : () => setState(() => _step = step),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        child: Row(
+          children: [
+            SizedBox(width: 105, child: Text(label, style: const TextStyle(color: Color(0xff667085)))),
+            Expanded(child: Text(value)),
+            const Icon(Icons.edit_outlined, size: 18),
+          ],
+        ),
+      ),
+    ),
+  );
+  Widget _choice(String title, String description, IconData icon, VoidCallback onTap) => Card(
+    elevation: 0,
+    margin: const EdgeInsets.only(bottom: 10),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xffe1e7ec))),
+    child: InkWell(
+      onTap: _running ? null : onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
+        child: Row(
+          children: [
+            Icon(icon, size: 27, color: const Color(0xff176b62)),
+            const SizedBox(width: 15),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 4),
+                  Text(description, style: const TextStyle(color: Color(0xff667085))),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right),
+          ],
+        ),
+      ),
+    ),
+  );
+  Widget _resultBody(SimulationResult result) => ListView(
+    padding: const EdgeInsets.fromLTRB(20, 20, 20, 40),
+    children: [
+      Card(
+        elevation: 0,
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text("シミュレーション結果", style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 6),
+              Text(result.completedSessions.toString() + " / " + result.requestedSessions.toString() + " セッション" + (result.wasCancelled ? " ・ キャンセル済み" : ""), style: const TextStyle(color: Color(0xff667085))),
+              const SizedBox(height: 12),
+              SelectableText("使用シード: " + _seed.toString()),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 14),
+      if (result.runUntilBankruptcy)
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            _MetricCard(label: "破産までの平均ハンド数", value: result.averageHands.toStringAsFixed(1)),
+            _MetricCard(label: "破産までのハンド数（中央値）", value: result.medianHands.toStringAsFixed(1)),
+            _MetricCard(label: "平均サイクル数", value: result.averageCycles.toStringAsFixed(2)),
+            _MetricCard(label: "平均累積利益（破産損失前）", value: _money(result.averageCumulativeProfit), detail: "破産サイクルの511ユニット損失を差し引く前"),
+            _MetricCard(label: "平均最終収支", value: _money(result.averageFinalNetResult)),
+          ],
+        )
+      else
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            _MetricCard(label: "目標到達率", value: _percent(result.targetReachedRate)),
+            _MetricCard(label: "破産率", value: _percent(result.bankruptcyRate), detail: "最大ベットでの終了を含む"),
+            _MetricCard(label: "平均最終収支", value: _money(result.averageFinalNetResult)),
+            _MetricCard(label: "平均ハンド数", value: result.averageHands.toStringAsFixed(1)),
+          ],
+        ),
+      if (!result.runUntilBankruptcy) ...[
+        const SizedBox(height: 14),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final entry in result.endReasonCounts.entries.where((entry) => entry.value > 0))
+              Chip(label: Text(entry.key.japanese + ": " + entry.value.toString())),
+          ],
+        ),
+      ],
+      const SizedBox(height: 16),
+      const Text("最終収支の分布（10ユニット幅）", style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+      const SizedBox(height: 8),
+      SizedBox(height: 220, child: _Histogram(result.histogram)),
+      const SizedBox(height: 18),
+      SizedBox(
+        width: double.infinity,
+        child: FilledButton.icon(
+          onPressed: () => setState(() {
+            _result = null;
+            _step = 3;
+          }),
+          icon: const Icon(Icons.tune),
+          label: const Text("条件を変えて再実行"),
+          style: FilledButton.styleFrom(backgroundColor: const Color(0xff176b62), padding: const EdgeInsets.symmetric(vertical: 17)),
+        ),
+      ),
+      const SizedBox(height: 10),
+      OutlinedButton.icon(onPressed: widget.onHome, icon: const Icon(Icons.home_outlined), label: const Text("ホームへ戻る"), style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 15))),
+    ],
+  );
+}
