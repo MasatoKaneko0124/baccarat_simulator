@@ -1,0 +1,1140 @@
+import 'dart:convert';
+
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../domain/config.dart';
+import '../domain/baccarat.dart';
+import '../domain/engine.dart';
+import '../domain/strategy.dart';
+
+class SimulatorPage extends StatefulWidget {
+  const SimulatorPage({super.key});
+
+  @override
+  State<SimulatorPage> createState() => _SimulatorPageState();
+}
+
+class _SavedCondition {
+  const _SavedCondition(this.name, this.config);
+  final String name;
+  final SimulatorConfig config;
+
+  Map<String, Object?> toJson() => {'name': name, 'config': config.toJson()};
+}
+
+class _SimulatorPageState extends State<SimulatorPage> {
+  static const _savedKey = 'baccarat_simulator.conditions.v1';
+  final _engine = const SimulationEngine();
+  final _controllers = <String, TextEditingController>{};
+  final _savedConditions = <_SavedCondition>[];
+  final _comparisonScenarios = <ComparisonScenario>[];
+  SimulatorConfig _config = const SimulatorConfig();
+  SimulationResult? _result;
+  List<ComparisonResult> _comparisonResults = const [];
+  CancellationToken? _cancellationToken;
+  double _progress = 0;
+  bool _running = false;
+  bool _collectDetails = false;
+  String? _loadError;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncControllers();
+    _initialize();
+  }
+
+  Future<void> _initialize() async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final raw = preferences.getString(_savedKey);
+      if (raw != null) {
+        final decoded = jsonDecode(raw) as List<dynamic>;
+        _savedConditions
+          ..clear()
+          ..addAll(
+            decoded.map((item) {
+              final map = item as Map<String, dynamic>;
+              return _SavedCondition(
+                map['name'] as String? ?? '保存条件',
+                SimulatorConfig.fromJson(map['config'] as Map<String, dynamic>),
+              );
+            }),
+          );
+      }
+    } catch (_) {
+      _loadError = '保存条件を読み込めませんでした';
+    }
+    final shared = Uri.base.queryParameters['config'];
+    final sharedConfig = shared == null
+        ? null
+        : SimulatorConfig.decodeShared(shared);
+    if (!mounted) return;
+    setState(() {
+      if (sharedConfig != null && sharedConfig.validate().isEmpty) {
+        _config = sharedConfig;
+        _syncControllers();
+      }
+    });
+  }
+
+  void _syncControllers() {
+    final values = <String, int?>{
+      'masterSeed': _config.masterSeed,
+      'sessionCount': _config.sessionCount,
+      'initialBankroll': _config.initialBankroll,
+      'profitTarget': _config.profitTarget,
+      'baseUnit': _config.baseUnit,
+      'multiplier': _config.multiplier,
+      'maxBet': _config.maxBet,
+      'maxSteps': _config.maxSteps,
+      'stopLoss': _config.stopLoss,
+      'maxHands': _config.maxHands,
+      'maxCycles': _config.maxCycles,
+      'maxTableMoves': _config.maxTableMoves,
+      'cutCardFromEnd': _config.cutCardFromEnd,
+      'extraHandsAfterCut': _config.extraHandsAfterCut,
+      'zeroValueBurnCards': _config.zeroValueBurnCards,
+      'tiePayout': _config.tiePayout,
+    };
+    for (final entry in values.entries) {
+      final controller = _controllers.putIfAbsent(
+        entry.key,
+        () => TextEditingController(),
+      );
+      controller.text = entry.value?.toString() ?? '';
+    }
+  }
+
+  void _numberChanged(String key, String text) {
+    final parsed = int.tryParse(text);
+    final optional = const {
+      'stopLoss',
+      'maxHands',
+      'maxCycles',
+      'maxTableMoves',
+    };
+    if (parsed == null && text.isNotEmpty) return;
+    setState(() {
+      if (optional.contains(key)) {
+        final value = parsed;
+        _config = switch (key) {
+          'stopLoss' => _config.copyWith(stopLoss: value),
+          'maxHands' => _config.copyWith(maxHands: value),
+          'maxCycles' => _config.copyWith(maxCycles: value),
+          _ => _config.copyWith(maxTableMoves: value),
+        };
+        return;
+      }
+      if (parsed == null) return;
+      _config = switch (key) {
+        'masterSeed' => _config.copyWith(masterSeed: parsed),
+        'sessionCount' => _config.copyWith(sessionCount: parsed),
+        'initialBankroll' => _config.copyWith(initialBankroll: parsed),
+        'profitTarget' => _config.copyWith(profitTarget: parsed),
+        'baseUnit' => _config.copyWith(baseUnit: parsed),
+        'multiplier' => _config.copyWith(multiplier: parsed),
+        'maxBet' => _config.copyWith(maxBet: parsed),
+        'maxSteps' => _config.copyWith(maxSteps: parsed),
+        'cutCardFromEnd' => _config.copyWith(
+          cutCardFromEnd: parsed,
+          casinoPreset: CasinoPreset.custom,
+        ),
+        'extraHandsAfterCut' => _config.copyWith(
+          extraHandsAfterCut: parsed,
+          casinoPreset: CasinoPreset.custom,
+        ),
+        'zeroValueBurnCards' => _config.copyWith(
+          zeroValueBurnCards: parsed,
+          casinoPreset: CasinoPreset.custom,
+        ),
+        'tiePayout' => _config.copyWith(tiePayout: parsed),
+        _ => _config,
+      };
+    });
+  }
+
+  void _changePreset(CasinoPreset? preset) {
+    if (preset == null) return;
+    setState(() {
+      _config = presetConfig(preset, _config);
+      _syncControllers();
+    });
+  }
+
+  Future<void> _run() async {
+    final errors = _config.validate();
+    if (errors.isNotEmpty) {
+      _message(errors.first);
+      return;
+    }
+    final token = CancellationToken();
+    setState(() {
+      _running = true;
+      _progress = 0;
+      _cancellationToken = token;
+      _comparisonResults = const [];
+    });
+    try {
+      if (_comparisonScenarios.isEmpty) {
+        final result = await _engine.run(
+          _config,
+          cancellationToken: token,
+          collectDetails: _collectDetails,
+          onProgress: (completed, total) {
+            if (mounted) setState(() => _progress = completed / total);
+          },
+        );
+        if (mounted) setState(() => _result = result);
+      } else {
+        final scenarios = [
+          ComparisonScenario(name: '現在の条件', config: _config),
+          for (final scenario in _comparisonScenarios)
+            ComparisonScenario(
+              name: scenario.name,
+              config: scenario.config.copyWith(
+                masterSeed: _config.masterSeed,
+                sessionCount: _config.sessionCount,
+              ),
+            ),
+        ];
+        final totalSessions = scenarios.fold<int>(
+          0,
+          (sum, scenario) => sum + scenario.config.sessionCount,
+        );
+        var completedBefore = 0;
+        final results = <ComparisonResult>[];
+        for (final scenario in scenarios) {
+          if (token.isCancelled) break;
+          final result = await _engine.run(
+            scenario.config,
+            cancellationToken: token,
+            collectDetails: _collectDetails,
+            onProgress: (completed, _) {
+              if (mounted) {
+                setState(
+                  () =>
+                      _progress = (completedBefore + completed) / totalSessions,
+                );
+              }
+            },
+          );
+          results.add(ComparisonResult(scenario: scenario, result: result));
+          completedBefore += result.completedSessions;
+          if (result.wasCancelled) break;
+        }
+        if (mounted) {
+          setState(() {
+            _comparisonResults = results;
+            _result = results.isEmpty ? null : results.first.result;
+          });
+        }
+      }
+    } catch (error) {
+      if (mounted) _message('実行できませんでした: $error');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _running = false;
+          _cancellationToken = null;
+        });
+      }
+    }
+  }
+
+  void _cancel() {
+    _cancellationToken?.cancel();
+    _message('キャンセルしています…');
+  }
+
+  void _addComparison() {
+    final name = '条件${_comparisonScenarios.length + 2}';
+    setState(() {
+      _comparisonScenarios.add(ComparisonScenario(name: name, config: _config));
+    });
+    _message('$nameを比較条件に追加しました。同じシードで比較します。');
+  }
+
+  void _removeComparison(int index) {
+    setState(() => _comparisonScenarios.removeAt(index));
+  }
+
+  Future<void> _saveCondition() async {
+    final controller = TextEditingController(
+      text: '条件 ${_savedConditions.length + 1}',
+    );
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('条件を保存'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: '条件名'),
+          onSubmitted: (value) => Navigator.pop(context, value.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, controller.text.trim()),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (name == null || name.isEmpty) return;
+    final saved = _SavedCondition(name, _config);
+    setState(() => _savedConditions.add(saved));
+    await _persistConditions();
+    if (mounted) _message('「$name」を保存しました');
+  }
+
+  Future<void> _persistConditions() async {
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setString(
+      _savedKey,
+      jsonEncode(
+        _savedConditions.map((condition) => condition.toJson()).toList(),
+      ),
+    );
+  }
+
+  Future<void> _deleteCondition(int index) async {
+    setState(() => _savedConditions.removeAt(index));
+    await _persistConditions();
+  }
+
+  void _loadCondition(SimulatorConfig config) {
+    setState(() {
+      _config = config;
+      _syncControllers();
+    });
+    _message('条件を読み込みました');
+  }
+
+  Future<void> _copyShareUrl() async {
+    final uri = Uri.base.replace(
+      queryParameters: {
+        ...Uri.base.queryParameters,
+        'config': _config.encodeShared(),
+      },
+    );
+    await Clipboard.setData(ClipboardData(text: uri.toString()));
+    if (mounted) _message('共有URLをコピーしました');
+  }
+
+  Future<void> _copyCsv() async {
+    final result = _result;
+    if (result == null || result.details.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: result.toCsv()));
+    if (mounted) _message('詳細ログCSVをコピーしました');
+  }
+
+  void _message(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  void dispose() {
+    for (final controller in _controllers.values) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Scaffold(
+      backgroundColor: const Color(0xfff4f6f8),
+      appBar: AppBar(
+        title: const Text('Baccarat Lab'),
+        centerTitle: false,
+        backgroundColor: const Color(0xff10253d),
+        foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            tooltip: '条件を保存',
+            onPressed: _saveCondition,
+            icon: const Icon(Icons.bookmark_add_outlined),
+          ),
+          IconButton(
+            tooltip: '共有URLをコピー',
+            onPressed: _copyShareUrl,
+            icon: const Icon(Icons.link),
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1240),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 48),
+            children: [
+              _intro(theme),
+              const SizedBox(height: 16),
+              _configPanel(),
+              const SizedBox(height: 16),
+              _savedPanel(),
+              const SizedBox(height: 16),
+              _runPanel(),
+              if (_comparisonResults.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                _comparisonPanel(),
+              ],
+              if (_result != null) ...[
+                const SizedBox(height: 16),
+                _resultsPanel(_result!),
+              ],
+              const SizedBox(height: 22),
+              const Text(
+                'シミュレーションは娯楽・検証用です。実際のゲーム結果を予測するものではありません。',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Color(0xff667085), fontSize: 12),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _intro(ThemeData theme) => Container(
+    padding: const EdgeInsets.all(22),
+    decoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(18),
+      gradient: const LinearGradient(
+        colors: [Color(0xff153454), Color(0xff235276)],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ),
+    ),
+    child: LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 600;
+        return Flex(
+          direction: compact ? Axis.vertical : Axis.horizontal,
+          crossAxisAlignment: compact
+              ? CrossAxisAlignment.start
+              : CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              flex: compact ? 0 : 1,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '戦略を、何千回でも試す。',
+                    style: theme.textTheme.headlineSmall?.copyWith(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    '8デッキのバカラを再現し、マーチンゲール戦略の結果を比較します。',
+                    style: TextStyle(color: Color(0xffd9e7f2)),
+                  ),
+                ],
+              ),
+            ),
+            if (!compact) const SizedBox(width: 20),
+            const _VersionTag(),
+          ],
+        );
+      },
+    ),
+  );
+
+  Widget _configPanel() => _panel(
+    title: 'シミュレーション条件',
+    subtitle: 'プリセットを選んでから、各値を自由に調整できます。',
+    trailing: TextButton.icon(
+      onPressed: _copyShareUrl,
+      icon: const Icon(Icons.ios_share, size: 18),
+      label: const Text('共有'),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _SectionLabel('カジノ手順'),
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            _enumField<CasinoPreset>(
+              label: 'プリセット',
+              value: _config.casinoPreset,
+              values: CasinoPreset.values,
+              name: (value) => value.japanese,
+              onChanged: _changePreset,
+            ),
+            _numberField('cutCardFromEnd', 'カットカード（後ろから）', width: 190),
+            _numberField('extraHandsAfterCut', 'カット後の追加ハンド', width: 180),
+            _numberField('zeroValueBurnCards', '10・絵札のバーン枚数', width: 190),
+            _numberField('tiePayout', 'タイ配当（倍）', width: 150),
+            SizedBox(
+              width: 230,
+              child: InputDecorator(
+                decoration: const InputDecoration(labelText: 'バンカー配当'),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<bool>(
+                    value: _config.noCommission,
+                    isExpanded: true,
+                    items: const [
+                      DropdownMenuItem(value: false, child: Text('5%コミッション')),
+                      DropdownMenuItem(value: true, child: Text('ノーコミッション')),
+                    ],
+                    onChanged: (value) => setState(
+                      () => _config = _config.copyWith(
+                        noCommission: value,
+                        casinoPreset: CasinoPreset.custom,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        const _SectionLabel('戦略と資金'),
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            _numberField('initialBankroll', '予算（ユニット）', width: 160),
+            _numberField('profitTarget', '利益目標（+ユニット）', width: 180),
+            _numberField('baseUnit', '基本ベット', width: 140),
+            _numberField('multiplier', '倍率', width: 110),
+            _numberField('maxBet', '最大ベット', width: 140),
+            _numberField('maxSteps', '最大ステップ', width: 145),
+            _numberField('stopLoss', 'ストップロス（空欄で無効）', width: 210),
+            _numberField('maxHands', '最大ハンド数（任意）', width: 190),
+            _numberField('maxCycles', '最大サイクル数（任意）', width: 190),
+            _numberField('maxTableMoves', '最大卓移動数（任意）', width: 190),
+            _enumField<BetTargetPreset>(
+              label: 'ベット先',
+              value: _config.betTarget,
+              values: BetTargetPreset.values,
+              name: (value) => value.japanese,
+              onChanged: (value) => value == null
+                  ? null
+                  : setState(
+                      () => _config = _config.copyWith(betTarget: value),
+                    ),
+            ),
+            _enumField<MaxBetLossAction>(
+              label: '最大ベットで負けた後',
+              value: _config.maxBetLossAction,
+              values: MaxBetLossAction.values,
+              name: (value) =>
+                  value == MaxBetLossAction.stopSession ? 'セッション終了' : '上限額で継続',
+              onChanged: (value) => value == null
+                  ? null
+                  : setState(
+                      () => _config = _config.copyWith(maxBetLossAction: value),
+                    ),
+            ),
+            _enumField<InsufficientFundsAction>(
+              label: '残高不足時',
+              value: _config.insufficientFundsAction,
+              values: InsufficientFundsAction.values,
+              name: (value) => value == InsufficientFundsAction.stopSession
+                  ? 'セッション終了'
+                  : '残高まで減額',
+              onChanged: (value) => value == null
+                  ? null
+                  : setState(
+                      () => _config = _config.copyWith(
+                        insufficientFundsAction: value,
+                      ),
+                    ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        const _SectionLabel('実行'),
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            _numberField('masterSeed', 'マスターシード', width: 180),
+            _numberField('sessionCount', 'セッション数', width: 160),
+          ],
+        ),
+        if (_config.sessionCount <= 100)
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            value: _collectDetails,
+            onChanged: (value) =>
+                setState(() => _collectDetails = value ?? false),
+            title: const Text('ハンド単位の詳細ログを保存'),
+            subtitle: const Text('100セッション以下では自動で記録します'),
+            controlAffinity: ListTileControlAffinity.leading,
+          ),
+      ],
+    ),
+  );
+
+  Widget _numberField(String key, String label, {double width = 160}) =>
+      SizedBox(
+        width: width,
+        child: TextField(
+          controller: _controllers[key],
+          keyboardType: const TextInputType.numberWithOptions(signed: true),
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'^-?\d*')),
+          ],
+          onChanged: (text) => _numberChanged(key, text),
+          decoration: InputDecoration(
+            labelText: label,
+            border: const OutlineInputBorder(),
+            isDense: true,
+            suffixIcon:
+                key == 'stopLoss' ||
+                    key == 'maxHands' ||
+                    key == 'maxCycles' ||
+                    key == 'maxTableMoves'
+                ? IconButton(
+                    tooltip: '無効にする',
+                    onPressed: () {
+                      _controllers[key]?.clear();
+                      _numberChanged(key, '');
+                    },
+                    icon: const Icon(Icons.close, size: 16),
+                  )
+                : null,
+          ),
+        ),
+      );
+
+  Widget _enumField<T>({
+    required String label,
+    required T value,
+    required List<T> values,
+    required String Function(T) name,
+    required ValueChanged<T?> onChanged,
+  }) => SizedBox(
+    width: 220,
+    child: InputDecorator(
+      decoration: InputDecoration(
+        labelText: label,
+        border: const OutlineInputBorder(),
+        isDense: true,
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<T>(
+          value: value,
+          isExpanded: true,
+          isDense: true,
+          items: values
+              .map(
+                (item) => DropdownMenuItem<T>(
+                  value: item,
+                  child: Text(name(item), overflow: TextOverflow.ellipsis),
+                ),
+              )
+              .toList(),
+          onChanged: onChanged,
+        ),
+      ),
+    ),
+  );
+
+  Widget _savedPanel() => _panel(
+    title: '保存した条件',
+    subtitle: 'このブラウザーに保存されます。',
+    trailing: TextButton.icon(
+      onPressed: _saveCondition,
+      icon: const Icon(Icons.add, size: 18),
+      label: const Text('現在の条件を保存'),
+    ),
+    child: _savedConditions.isEmpty
+        ? Text(
+            _loadError ?? '保存した条件はありません。右上の保存ボタンから追加できます。',
+            style: const TextStyle(color: Color(0xff667085)),
+          )
+        : Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (var i = 0; i < _savedConditions.length; i++)
+                InputChip(
+                  label: Text(_savedConditions[i].name),
+                  onPressed: () => _loadCondition(_savedConditions[i].config),
+                  onDeleted: () => _deleteCondition(i),
+                  deleteIcon: const Icon(Icons.close, size: 16),
+                ),
+            ],
+          ),
+  );
+
+  Widget _runPanel() => _panel(
+    title: '実行と条件比較',
+    subtitle: '条件を追加すると、現在の設定と同じシードでまとめて実行します。',
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            FilledButton.icon(
+              onPressed: _running ? _cancel : _run,
+              icon: Icon(
+                _running ? Icons.stop_circle_outlined : Icons.play_arrow,
+              ),
+              label: Text(_running ? 'キャンセル' : 'シミュレーション実行'),
+              style: FilledButton.styleFrom(
+                backgroundColor: _running
+                    ? const Color(0xffa13c3c)
+                    : const Color(0xff176b62),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 16,
+                ),
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: _running ? null : _addComparison,
+              icon: const Icon(Icons.add_chart),
+              label: const Text('現在の条件を比較に追加'),
+            ),
+            if (_comparisonScenarios.isNotEmpty)
+              TextButton.icon(
+                onPressed: _running
+                    ? null
+                    : () => setState(_comparisonScenarios.clear),
+                icon: const Icon(Icons.clear_all),
+                label: const Text('比較条件をクリア'),
+              ),
+          ],
+        ),
+        if (_comparisonScenarios.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (var i = 0; i < _comparisonScenarios.length; i++)
+                InputChip(
+                  label: Text(_comparisonScenarios[i].name),
+                  onDeleted: () => _removeComparison(i),
+                ),
+            ],
+          ),
+        ],
+        if (_running) ...[
+          const SizedBox(height: 14),
+          LinearProgressIndicator(value: _progress == 0 ? null : _progress),
+          const SizedBox(height: 6),
+          Text(
+            '進捗 ${(100 * _progress).toStringAsFixed(1)}%',
+            style: const TextStyle(color: Color(0xff667085)),
+          ),
+        ],
+      ],
+    ),
+  );
+
+  Widget _resultsPanel(SimulationResult result) => _panel(
+    title: 'シミュレーション結果',
+    subtitle:
+        '${result.completedSessions.toString()} / ${result.requestedSessions} セッション'
+        '${result.wasCancelled ? ' ・ キャンセル済み' : ''}',
+    trailing: result.details.isEmpty
+        ? null
+        : TextButton.icon(
+            onPressed: _copyCsv,
+            icon: const Icon(Icons.content_copy, size: 18),
+            label: const Text('CSVをコピー'),
+          ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 12,
+          runSpacing: 12,
+          children: [
+            _MetricCard(
+              label: '目標到達率',
+              value: _percent(result.targetReachedRate),
+              detail:
+                  '95% CI ${_percent(result.targetReached95Ci.low)} – ${_percent(result.targetReached95Ci.high)}',
+              color: const Color(0xff176b62),
+            ),
+            _MetricCard(
+              label: '破産率',
+              value: _percent(result.bankruptcyRate),
+              detail: '最大ベット終了を含む',
+              color: const Color(0xffa13c3c),
+            ),
+            _MetricCard(
+              label: '期待収支 / セッション',
+              value: _money(result.expectedNetResult),
+              detail:
+                  '95% CI ${_money(result.expectedNet95Ci.low)} – ${_money(result.expectedNet95Ci.high)}',
+            ),
+            _MetricCard(
+              label: '平均ハンド数',
+              value: result.averageHands.toStringAsFixed(1),
+            ),
+            _MetricCard(
+              label: '平均卓移動数',
+              value: result.averageTableMoves.toStringAsFixed(2),
+            ),
+            _MetricCard(
+              label: 'その他の終了率',
+              value: _percent(result.otherTerminationRate),
+              detail: 'ストップロス・上限など',
+            ),
+          ],
+        ),
+        if (result.endReasonCounts.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final entry in result.endReasonCounts.entries.where(
+                (e) => e.value > 0,
+              ))
+                Chip(label: Text('${entry.key.japanese}: ${entry.value}')),
+            ],
+          ),
+        ],
+        const SizedBox(height: 18),
+        const _SectionLabel('最終収支の分布（10ユニット幅）'),
+        const SizedBox(height: 8),
+        SizedBox(height: 220, child: _Histogram(result.histogram)),
+        if (result.details.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text('ハンド詳細ログ（${result.details.length}件）'),
+            subtitle: const Text('CSVコピーでは全行を出力します。画面には先頭200行を表示。'),
+            children: [
+              SizedBox(
+                height: 360,
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: SingleChildScrollView(
+                    child: DataTable(
+                      columns: const [
+                        DataColumn(label: Text('Session')),
+                        DataColumn(label: Text('Hand')),
+                        DataColumn(label: Text('Stage')),
+                        DataColumn(label: Text('Bet')),
+                        DataColumn(label: Text('Player')),
+                        DataColumn(label: Text('Banker')),
+                        DataColumn(label: Text('結果')),
+                        DataColumn(label: Text('残高')),
+                      ],
+                      rows: result.details
+                          .take(200)
+                          .map(
+                            (row) => DataRow(
+                              cells: [
+                                DataCell(Text('${row.session}')),
+                                DataCell(Text('${row.hand}')),
+                                DataCell(Text(row.stage.japanese)),
+                                DataCell(
+                                  Text('${row.betOn.name} ${_money(row.bet)}'),
+                                ),
+                                DataCell(
+                                  Text(
+                                    '${row.playerCards.join(' ')} (${row.playerTotal})',
+                                  ),
+                                ),
+                                DataCell(
+                                  Text(
+                                    '${row.bankerCards.join(' ')} (${row.bankerTotal})',
+                                  ),
+                                ),
+                                DataCell(Text(row.outcome.japanese)),
+                                DataCell(Text(_money(row.balance))),
+                              ],
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
+    ),
+  );
+
+  Widget _comparisonPanel() => _panel(
+    title: '条件比較',
+    subtitle: '全条件で同じマスターシードとセッション数を使用しています。',
+    child: SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: DataTable(
+        columns: const [
+          DataColumn(label: Text('条件')),
+          DataColumn(label: Text('到達率')),
+          DataColumn(label: Text('破産率')),
+          DataColumn(label: Text('期待収支')),
+          DataColumn(label: Text('95% CI')),
+          DataColumn(label: Text('平均ハンド')),
+          DataColumn(label: Text('平均卓移動')),
+        ],
+        rows: _comparisonResults
+            .map(
+              (row) => DataRow(
+                cells: [
+                  DataCell(Text(row.scenario.name)),
+                  DataCell(Text(_percent(row.result.targetReachedRate))),
+                  DataCell(Text(_percent(row.result.bankruptcyRate))),
+                  DataCell(Text(_money(row.result.expectedNetResult))),
+                  DataCell(
+                    Text(
+                      '${_money(row.result.expectedNet95Ci.low)} – ${_money(row.result.expectedNet95Ci.high)}',
+                    ),
+                  ),
+                  DataCell(Text(row.result.averageHands.toStringAsFixed(1))),
+                  DataCell(
+                    Text(row.result.averageTableMoves.toStringAsFixed(2)),
+                  ),
+                ],
+              ),
+            )
+            .toList(),
+      ),
+    ),
+  );
+
+  Widget _panel({
+    required String title,
+    required String subtitle,
+    required Widget child,
+    Widget? trailing,
+  }) => Card(
+    elevation: 0,
+    margin: EdgeInsets.zero,
+    color: Colors.white,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(16),
+      side: const BorderSide(color: Color(0xffe1e7ec)),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        color: Color(0xff667085),
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              ?trailing,
+            ],
+          ),
+          const SizedBox(height: 18),
+          child,
+        ],
+      ),
+    ),
+  );
+}
+
+class _MetricCard extends StatelessWidget {
+  const _MetricCard({
+    required this.label,
+    required this.value,
+    this.detail,
+    this.color,
+  });
+  final String label;
+  final String value;
+  final String? detail;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    constraints: const BoxConstraints(minWidth: 172, maxWidth: 240),
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: const Color(0xfff7f9fa),
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: const Color(0xffe6ebef)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: const TextStyle(color: Color(0xff667085), fontSize: 12),
+        ),
+        const SizedBox(height: 7),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 22,
+            fontWeight: FontWeight.w700,
+            color: color,
+          ),
+        ),
+        if (detail != null) ...[
+          const SizedBox(height: 5),
+          Text(
+            detail!,
+            style: const TextStyle(color: Color(0xff667085), fontSize: 11),
+          ),
+        ],
+      ],
+    ),
+  );
+}
+
+class _Histogram extends StatelessWidget {
+  const _Histogram(this.bins);
+  final List<HistogramBin> bins;
+
+  @override
+  Widget build(BuildContext context) {
+    if (bins.isEmpty) {
+      return const Center(child: Text('分布データがありません'));
+    }
+    return CustomPaint(
+      painter: _HistogramPainter(bins),
+      child: const SizedBox.expand(),
+    );
+  }
+}
+
+class _HistogramPainter extends CustomPainter {
+  _HistogramPainter(this.bins);
+  final List<HistogramBin> bins;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const left = 36.0;
+    const bottom = 28.0;
+    const top = 8.0;
+    final chart = Rect.fromLTWH(
+      left,
+      top,
+      size.width - left - 8,
+      size.height - top - bottom,
+    );
+    final maxCount = bins
+        .map((bin) => bin.count)
+        .reduce((a, b) => a > b ? a : b);
+    final grid = Paint()
+      ..color = const Color(0xffe6ebef)
+      ..strokeWidth = 1;
+    final bar = Paint()..color = const Color(0xff2a7b70);
+    final textPainter = TextPainter(textDirection: TextDirection.ltr);
+    for (var line = 0; line <= 4; line++) {
+      final y = chart.bottom - chart.height * line / 4;
+      canvas.drawLine(Offset(chart.left, y), Offset(chart.right, y), grid);
+      textPainter.text = TextSpan(
+        text: (maxCount * line / 4).round().toString(),
+        style: const TextStyle(fontSize: 10, color: Color(0xff667085)),
+      );
+      textPainter.layout();
+      textPainter.paint(canvas, Offset(0, y - textPainter.height / 2));
+    }
+    final slotWidth = chart.width / bins.length;
+    for (var i = 0; i < bins.length; i++) {
+      final bin = bins[i];
+      final height = chart.height * bin.count / maxCount;
+      final rect = Rect.fromLTWH(
+        chart.left + i * slotWidth + slotWidth * .12,
+        chart.bottom - height,
+        mathMax(1, slotWidth * .76),
+        height,
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(3)),
+        bar,
+      );
+    }
+    textPainter.text = TextSpan(
+      text:
+          '${bins.first.fromInclusive}        最終収支（ユニット）        ${bins.last.toExclusive}',
+      style: const TextStyle(fontSize: 10, color: Color(0xff667085)),
+    );
+    textPainter.layout(maxWidth: chart.width);
+    textPainter.paint(canvas, Offset(chart.left, chart.bottom + 8));
+  }
+
+  double mathMax(double a, double b) => a > b ? a : b;
+
+  @override
+  bool shouldRepaint(covariant _HistogramPainter oldDelegate) =>
+      oldDelegate.bins != bins;
+}
+
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel(this.text);
+  final String text;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: Text(
+      text,
+      style: const TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w700,
+        color: Color(0xff344054),
+      ),
+    ),
+  );
+}
+
+class _VersionTag extends StatelessWidget {
+  const _VersionTag();
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+    decoration: BoxDecoration(
+      color: Colors.white.withValues(alpha: .12),
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: Colors.white.withValues(alpha: .22)),
+    ),
+    child: const Text(
+      '8 decks  ·  deterministic RNG',
+      style: TextStyle(color: Colors.white, fontSize: 12),
+    ),
+  );
+}
+
+String _percent(double value) => '${(value * 100).toStringAsFixed(2)}%';
+String _money(double value) =>
+    '${value >= 0 ? '+' : ''}${value.toStringAsFixed(2)}';
