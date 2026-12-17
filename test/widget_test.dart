@@ -172,9 +172,20 @@ void main() {
 
     expect(find.text("ゲーム画面"), findsOneWidget);
     expect(find.text("シード指定"), findsOneWidget);
+    expect(find.text("大路 OFF"), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text("大路  ·  Big Road"),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.text("大路  ·  Big Road"), findsOneWidget);
     expect(tester.takeException(), isNull);
 
+    await tester.scrollUntilVisible(
+      find.text("再生／再開"),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.tap(find.text("再生／再開"));
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text("一時停止"), findsOneWidget);

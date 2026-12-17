@@ -178,7 +178,7 @@ class GameReplayHelpers {
     required int nextIndex,
     required int handCount,
   }) => List.unmodifiable([
-    if (activeIndex != null) activeIndex,
+    ?activeIndex,
     if (nextIndex < handCount) nextIndex,
   ]);
 }
@@ -617,11 +617,11 @@ class _GamePageState extends State<GamePage> {
                   min: 0,
                   max: 1,
                   divisions: 100,
-                  label: "${_speed}倍",
+                  label: "$_speed倍",
                   onChanged: _changeSpeed,
                 ),
               ),
-              SizedBox(width: 58, child: Text("${_speed}倍", textAlign: TextAlign.end)),
+              SizedBox(width: 58, child: Text("$_speed倍", textAlign: TextAlign.end)),
             ],
           ),
           if (_loading) const LinearProgressIndicator(),
