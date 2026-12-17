@@ -1,6 +1,7 @@
 import "package:baccarat_simulator/domain/baccarat.dart";
 import "package:baccarat_simulator/domain/config.dart";
 import "package:baccarat_simulator/main.dart";
+import "package:baccarat_simulator/ui/casino_theme.dart";
 import "package:baccarat_simulator/ui/simulator_page.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:material_ui/material_ui.dart";
@@ -8,6 +9,26 @@ import "package:shared_preferences/shared_preferences.dart";
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets("クラシック・フェルトテーマは韓国式カラーとAAコントラストを持つ", (tester) async {
+    await tester.pumpWidget(const BaccaratSimulatorApp());
+
+    final context = tester.element(find.byType(HomePage));
+    final theme = Theme.of(context);
+    final colors = CasinoColors.of(context);
+
+    expect(theme.scaffoldBackgroundColor, CasinoPalette.background);
+    expect(theme.colorScheme.primary, CasinoPalette.gold);
+    expect(colors.player, const Color(0xFFFF8F86));
+    expect(colors.banker, const Color(0xFF79A9FF));
+    expect(colors.tie, CasinoPalette.tie);
+    expect(_contrast(colors.player, colors.felt), greaterThanOrEqualTo(4.5));
+    expect(_contrast(colors.banker, colors.felt), greaterThanOrEqualTo(4.5));
+    expect(
+      _contrast(colors.cream, colors.background),
+      greaterThanOrEqualTo(4.5),
+    );
+  });
 
   Future<void> openWizard(WidgetTester tester) async {
     await tester.pumpWidget(const BaccaratSimulatorApp());
@@ -29,11 +50,7 @@ void main() {
       await tester.pumpAndSettle();
       attempt++;
     }
-    expect(
-      target,
-      findsOneWidget,
-      reason: "スクロール後に「$text」が生成される",
-    );
+    expect(target, findsOneWidget, reason: "スクロール後に「$text」が生成される");
     await tester.ensureVisible(target);
     await tester.pumpAndSettle();
   }
@@ -161,12 +178,16 @@ void main() {
     expect(GameReplayHelpers.cardDelay(25), Duration.zero);
     expect(GameReplayHelpers.resultPause(1), const Duration(milliseconds: 700));
     expect(GameReplayHelpers.resultPause(10), const Duration(milliseconds: 70));
-    expect(GameReplayHelpers.resultPause(100), const Duration(milliseconds: 50));
-    expect(GameReplayHelpers.resultPause(0), const Duration(milliseconds: 700));
     expect(
-      HandOutcome.values.map(GameReplayHelpers.resultLabel),
-      ['PLAYER WINS!!', 'BANKER WINS!!', 'TIE'],
+      GameReplayHelpers.resultPause(100),
+      const Duration(milliseconds: 50),
     );
+    expect(GameReplayHelpers.resultPause(0), const Duration(milliseconds: 700));
+    expect(HandOutcome.values.map(GameReplayHelpers.resultLabel), [
+      'PLAYER WINS!!',
+      'BANKER WINS!!',
+      'TIE',
+    ]);
     expect(
       GameReplayHelpers.indexesForSkip(
         activeIndex: 3,
@@ -206,6 +227,7 @@ void main() {
     expect(find.text("大路 OFF"), findsOneWidget);
     await scrollToText(tester, "大路  ·  Big Road", dragDistance: -500);
     expect(find.text("大路  ·  Big Road"), findsOneWidget);
+    expect(find.text("プレイヤー=赤、バンカー=青、タイ=緑の斜線。卓移動で大路をリセットします。"), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await scrollToText(tester, "再生／再開", dragDistance: 500);
@@ -243,7 +265,11 @@ void main() {
           widget is Text &&
           {'PLAYER WINS!!', 'BANKER WINS!!', 'TIE'}.contains(widget.data),
     );
-    for (var attempt = 0; attempt < 10 && resultBanner.evaluate().isEmpty; attempt++) {
+    for (
+      var attempt = 0;
+      attempt < 10 && resultBanner.evaluate().isEmpty;
+      attempt++
+    ) {
       await tester.pump(const Duration(milliseconds: 400));
     }
     expect(resultBanner, findsOneWidget);
@@ -264,4 +290,10 @@ void main() {
     expect(find.text("一時停止"), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+}
+
+double _contrast(Color foreground, Color background) {
+  final light = foreground.computeLuminance();
+  final dark = background.computeLuminance();
+  return (light + 0.05) / (dark + 0.05);
 }
