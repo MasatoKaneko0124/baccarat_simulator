@@ -1,4 +1,5 @@
 import "package:baccarat_simulator/domain/baccarat.dart";
+import "package:baccarat_simulator/domain/config.dart";
 import "package:baccarat_simulator/main.dart";
 import "package:baccarat_simulator/ui/simulator_page.dart";
 import "package:flutter_test/flutter_test.dart";
@@ -158,6 +159,14 @@ void main() {
     expect(GameReplayHelpers.sliderFromSpeed(100), 1);
     expect(GameReplayHelpers.cardDelay(1), const Duration(milliseconds: 400));
     expect(GameReplayHelpers.cardDelay(25), Duration.zero);
+    expect(GameReplayHelpers.resultPause(1), const Duration(milliseconds: 700));
+    expect(GameReplayHelpers.resultPause(10), const Duration(milliseconds: 70));
+    expect(GameReplayHelpers.resultPause(100), const Duration(milliseconds: 50));
+    expect(GameReplayHelpers.resultPause(0), const Duration(milliseconds: 700));
+    expect(
+      HandOutcome.values.map(GameReplayHelpers.resultLabel),
+      ['PLAYER WINS!!', 'BANKER WINS!!', 'TIE'],
+    );
     expect(
       GameReplayHelpers.indexesForSkip(
         activeIndex: 3,
@@ -209,8 +218,50 @@ void main() {
     await tester.pump();
 
     expect(find.text("HAND 2"), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Text &&
+            {'PLAYER WINS!!', 'BANKER WINS!!', 'TIE'}.contains(widget.data),
+      ),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
     tester.view.resetPhysicalSize();
     tester.view.resetDevicePixelRatio();
+  });
+
+  testWidgets("勝敗表示中に一時停止すると次のハンドへ自動で進まない", (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: GamePage(config: SimulatorConfig())),
+    );
+    await tester.tap(find.text("再生／再開"));
+    await tester.pump(const Duration(milliseconds: 100));
+
+    final resultBanner = find.byWidgetPredicate(
+      (widget) =>
+          widget is Text &&
+          {'PLAYER WINS!!', 'BANKER WINS!!', 'TIE'}.contains(widget.data),
+    );
+    for (var attempt = 0; attempt < 10 && resultBanner.evaluate().isEmpty; attempt++) {
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+    expect(resultBanner, findsOneWidget);
+    expect(find.text("HAND 1"), findsOneWidget);
+
+    await tester.tap(find.text("一時停止"));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text("HAND 1"), findsOneWidget);
+
+    await tester.tap(find.text("次ハンドへスキップ"));
+    await tester.pump();
+    expect(find.text("HAND 2"), findsOneWidget);
+    expect(find.text("再生／再開"), findsOneWidget);
+
+    await tester.tap(find.text("再生／再開"));
+    await tester.pump();
+    expect(find.text("一時停止"), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
