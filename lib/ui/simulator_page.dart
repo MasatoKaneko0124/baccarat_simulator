@@ -11,6 +11,7 @@ import '../domain/card.dart' as domain;
 import '../domain/config.dart';
 import '../domain/engine.dart';
 import '../domain/strategy.dart';
+import 'casino_theme.dart';
 
 class RoadPosition {
   const RoadPosition(this.column, this.row);
@@ -37,11 +38,8 @@ class BigRoadCell {
   final HandOutcome outcome;
   final int tieCount;
 
-  BigRoadCell withTie() => BigRoadCell(
-    position: position,
-    outcome: outcome,
-    tieCount: tieCount + 1,
-  );
+  BigRoadCell withTie() =>
+      BigRoadCell(position: position, outcome: outcome, tieCount: tieCount + 1);
 }
 
 /// The Big Road is scoped to one table visit, so table moves clear it.
@@ -76,7 +74,6 @@ class BigRoad {
         _cells[last] = _cells[last]!.withTie();
       }
       return;
-
     }
     if (last == null) {
       final first = _nextFreeInRow(0, 0);
@@ -189,10 +186,7 @@ class GameReplayHelpers {
     required int? activeIndex,
     required int nextIndex,
     required int handCount,
-  }) => List.unmodifiable([
-    ?activeIndex,
-    if (nextIndex < handCount) nextIndex,
-  ]);
+  }) => List.unmodifiable([?activeIndex, if (nextIndex < handCount) nextIndex]);
 }
 
 class GamePage extends StatefulWidget {
@@ -293,7 +287,9 @@ class _GamePageState extends State<GamePage> {
         _playedSeed = seed;
         _hands
           ..clear()
-          ..addAll(result.sessions.isEmpty ? const [] : result.sessions.first.details);
+          ..addAll(
+            result.sessions.isEmpty ? const [] : result.sessions.first.details,
+          );
         _nextHandIndex = 0;
         _activeHand = null;
         _activeIndex = null;
@@ -502,7 +498,8 @@ class _GamePageState extends State<GamePage> {
   }
 
   void _showMessage(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   List<domain.Card> _cardsFor(bool player) => _visibleCards
@@ -511,14 +508,15 @@ class _GamePageState extends State<GamePage> {
       .toList();
 
   int _totalFor(bool player) =>
-      _cardsFor(player).fold<int>(0, (sum, card) => sum + card.baccaratValue) % 10;
+      _cardsFor(player).fold<int>(0, (sum, card) => sum + card.baccaratValue) %
+      10;
 
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: const Text("ゲーム画面"),
-      backgroundColor: const Color(0xff10253d),
-      foregroundColor: Colors.white,
+      backgroundColor: CasinoPalette.background,
+      foregroundColor: CasinoPalette.cream,
       leading: IconButton(
         tooltip: "ホームへ戻る",
         onPressed: widget.onHome ?? () => Navigator.of(context).maybePop(),
@@ -540,10 +538,7 @@ class _GamePageState extends State<GamePage> {
               _tablePanel(constraints.maxWidth < 620),
               const SizedBox(height: 12),
               _statusPanel(),
-              if (_showRoad) ...[
-                const SizedBox(height: 12),
-                _roadPanel(),
-              ],
+              if (_showRoad) ...[const SizedBox(height: 12), _roadPanel()],
               if (_finished && _result != null) ...[
                 const SizedBox(height: 12),
                 _resultPanel(),
@@ -591,7 +586,7 @@ class _GamePageState extends State<GamePage> {
           const SizedBox(height: 4),
           const Text(
             "同じシードと条件で同じシューを再生できます。Paradise City風の手順を使います。",
-            style: TextStyle(color: Color(0xff667085), fontSize: 12),
+            style: TextStyle(color: CasinoPalette.mutedText, fontSize: 12),
           ),
         ],
       ),
@@ -612,10 +607,17 @@ class _GamePageState extends State<GamePage> {
               FilledButton.icon(
                 onPressed: _loading || _finished ? null : _play,
                 icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
-                label: Text(_loading ? "準備中…" : _playing ? "一時停止" : "再生／再開"),
+                label: Text(
+                  _loading
+                      ? "準備中…"
+                      : _playing
+                      ? "一時停止"
+                      : "再生／再開",
+                ),
               ),
               OutlinedButton.icon(
-                onPressed: _loading ||
+                onPressed:
+                    _loading ||
                         _result == null ||
                         (_activeHand == null && _nextHandIndex >= _hands.length)
                     ? null
@@ -649,7 +651,10 @@ class _GamePageState extends State<GamePage> {
                   onChanged: _changeSpeed,
                 ),
               ),
-              SizedBox(width: 58, child: Text("$_speed倍", textAlign: TextAlign.end)),
+              SizedBox(
+                width: 58,
+                child: Text("$_speed倍", textAlign: TextAlign.end),
+              ),
             ],
           ),
           if (_loading) const LinearProgressIndicator(),
@@ -662,16 +667,22 @@ class _GamePageState extends State<GamePage> {
     margin: const EdgeInsets.only(bottom: 12),
     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
     decoration: BoxDecoration(
-      color: const Color(0xfffff2cc),
+      color: CasinoPalette.noticeSurface,
       borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: const Color(0xfff0cf75)),
+      border: Border.all(color: CasinoPalette.gold),
     ),
     child: Row(
       children: [
-        const Icon(Icons.swap_horiz, color: Color(0xff8a5a00)),
+        const Icon(Icons.swap_horiz, color: CasinoPalette.gold),
         const SizedBox(width: 8),
         Expanded(
-          child: Text(_notice!, style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xff704900))),
+          child: Text(
+            _notice!,
+            style: const TextStyle(
+              fontWeight: FontWeight.w700,
+              color: CasinoPalette.cream,
+            ),
+          ),
         ),
       ],
     ),
@@ -680,6 +691,7 @@ class _GamePageState extends State<GamePage> {
   Widget _tablePanel(bool compact) {
     final playerCards = _cardsFor(true);
     final bankerCards = _cardsFor(false);
+    final casinoColors = CasinoColors.of(context);
     final revealed = _activeHand == null && _displayedHand != null;
     final outcome = revealed ? _displayedHand!.outcome : null;
     return Container(
@@ -688,38 +700,76 @@ class _GamePageState extends State<GamePage> {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(20),
         gradient: const LinearGradient(
-          colors: [Color(0xff075342), Color(0xff0b6a4f)],
+          colors: [CasinoPalette.felt, CasinoPalette.feltHighlight],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
         boxShadow: const [
-          BoxShadow(color: Color(0x22000000), blurRadius: 14, offset: Offset(0, 6)),
+          BoxShadow(
+            color: CasinoPalette.shadow,
+            blurRadius: 14,
+            offset: Offset(0, 6),
+          ),
         ],
       ),
       child: Column(
         children: [
           Row(
             children: [
-              const Icon(Icons.casino_outlined, color: Colors.white70),
+              const Icon(Icons.casino_outlined, color: CasinoPalette.cream70),
               const SizedBox(width: 8),
               const Expanded(
-                child: Text("PARADISE CITY  ·  BACCARAT", style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, letterSpacing: 1)),
+                child: Text(
+                  "PARADISE CITY  ·  BACCARAT",
+                  style: TextStyle(
+                    color: CasinoPalette.cream,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1,
+                  ),
+                ),
               ),
-              Text(_displayedHand == null ? "待機中" : "HAND ${_displayedHand!.hand}", style: const TextStyle(color: Colors.white70)),
+              Text(
+                _displayedHand == null ? "待機中" : "HAND ${_displayedHand!.hand}",
+                style: const TextStyle(color: CasinoPalette.cream70),
+              ),
             ],
           ),
           const SizedBox(height: 16),
           if (compact) ...[
-            _handPanel("PLAYER", playerCards, _totalFor(true), const Color(0xff81b7ff)),
-            const Divider(color: Colors.white24, height: 24),
-            _handPanel("BANKER", bankerCards, _totalFor(false), const Color(0xffff9e9e)),
+            _handPanel(
+              "PLAYER",
+              playerCards,
+              _totalFor(true),
+              casinoColors.player,
+            ),
+            const Divider(color: CasinoPalette.cream24, height: 24),
+            _handPanel(
+              "BANKER",
+              bankerCards,
+              _totalFor(false),
+              casinoColors.banker,
+            ),
           ] else
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(child: _handPanel("PLAYER", playerCards, _totalFor(true), const Color(0xff81b7ff))),
+                Expanded(
+                  child: _handPanel(
+                    "PLAYER",
+                    playerCards,
+                    _totalFor(true),
+                    casinoColors.player,
+                  ),
+                ),
                 const SizedBox(width: 20),
-                Expanded(child: _handPanel("BANKER", bankerCards, _totalFor(false), const Color(0xffff9e9e))),
+                Expanded(
+                  child: _handPanel(
+                    "BANKER",
+                    bankerCards,
+                    _totalFor(false),
+                    casinoColors.banker,
+                  ),
+                ),
               ],
             ),
           if (outcome != null) ...[
@@ -728,10 +778,10 @@ class _GamePageState extends State<GamePage> {
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
               decoration: BoxDecoration(
                 color: outcome == HandOutcome.playerWin
-                    ? const Color(0xff286fba)
+                    ? CasinoPalette.playerSurface
                     : outcome == HandOutcome.bankerWin
-                        ? const Color(0xffc93f4b)
-                        : const Color(0xff32844e),
+                    ? CasinoPalette.bankerSurface
+                    : CasinoPalette.tieSurface,
                 borderRadius: BorderRadius.circular(24),
               ),
               child: FittedBox(
@@ -739,7 +789,7 @@ class _GamePageState extends State<GamePage> {
                 child: Text(
                   GameReplayHelpers.resultLabel(outcome),
                   style: const TextStyle(
-                    color: Colors.white,
+                    color: CasinoPalette.cream,
                     fontWeight: FontWeight.w900,
                     fontSize: 34,
                     letterSpacing: 1.4,
@@ -749,40 +799,70 @@ class _GamePageState extends State<GamePage> {
             ),
           ] else if (_activeHand != null) ...[
             const SizedBox(height: 10),
-            const Text("カード配布中…", style: TextStyle(color: Colors.white70)),
+            const Text(
+              "カード配布中…",
+              style: TextStyle(color: CasinoPalette.cream70),
+            ),
           ],
         ],
       ),
     );
   }
 
-  Widget _handPanel(String title, List<domain.Card> cards, int total, Color accent) =>
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Text(title, style: TextStyle(color: accent, fontWeight: FontWeight.w800, letterSpacing: 1.2)),
-              const Spacer(),
-              Text("$total", style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800)),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 7,
-            runSpacing: 7,
-            children: [
-              for (final card in cards)
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 180),
-                  transitionBuilder: (child, animation) => ScaleTransition(scale: animation, child: child),
-                  child: _PlayingCard(key: ValueKey(card), card: card),
-                ),
-              if (cards.isEmpty) const _EmptyCard(),
-            ],
-          ),
-        ],
-      );
+  Widget _handPanel(
+    String title,
+    List<domain.Card> cards,
+    int total,
+    Color accent,
+  ) => Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: accent.withValues(alpha: 0.10),
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: accent.withValues(alpha: 0.65)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(
+              title,
+              style: TextStyle(
+                color: accent,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 1.2,
+              ),
+            ),
+            const Spacer(),
+            Text(
+              '$total',
+              style: const TextStyle(
+                color: CasinoPalette.cream,
+                fontSize: 28,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 7,
+          runSpacing: 7,
+          children: [
+            for (final card in cards)
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                transitionBuilder: (child, animation) =>
+                    ScaleTransition(scale: animation, child: child),
+                child: _PlayingCard(key: ValueKey(card), card: card),
+              ),
+            if (cards.isEmpty) const _EmptyCard(),
+          ],
+        ),
+      ],
+    ),
+  );
 
   Widget _statusPanel() {
     final log = _displayedHand;
@@ -801,22 +881,44 @@ class _GamePageState extends State<GamePage> {
     final balance = active
         ? previous?.balance ?? config.initialBankroll.toDouble()
         : log?.balance ?? config.initialBankroll.toDouble();
-    final cycleCount = active ? (previous?.cycleCount ?? 0) : (log?.cycleCount ?? 0);
-    final tableMoves = active ? (log?.tableMoves ?? 0) : (log?.tableMovesAfterHand ?? 0);
+    final cycleCount = active
+        ? (previous?.cycleCount ?? 0)
+        : (log?.cycleCount ?? 0);
+    final tableMoves = active
+        ? (log?.tableMoves ?? 0)
+        : (log?.tableMovesAfterHand ?? 0);
     final shoe = active ? (log?.shoe ?? 1) : (log?.shoeAfterHand ?? 1);
-    final remaining = active ? log?.cardsRemainingBeforeHand ?? 0 : log?.cardsRemaining ?? 0;
+    final remaining = active
+        ? log?.cardsRemainingBeforeHand ?? 0
+        : log?.cardsRemaining ?? 0;
     return Column(
       children: [
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
-            _GameMetricCard("STAGE", log?.stage.japanese ?? "Stage 1", Icons.layers_outlined),
-            _GameMetricCard("ベット", (log?.bet ?? config.baseUnit).toStringAsFixed(2), Icons.payments_outlined),
-            _GameMetricCard("残高", balance.toStringAsFixed(2), Icons.account_balance_wallet_outlined),
+            _GameMetricCard(
+              "STAGE",
+              log?.stage.japanese ?? "Stage 1",
+              Icons.layers_outlined,
+            ),
+            _GameMetricCard(
+              "ベット",
+              (log?.bet ?? config.baseUnit).toStringAsFixed(2),
+              Icons.payments_outlined,
+            ),
+            _GameMetricCard(
+              "残高",
+              balance.toStringAsFixed(2),
+              Icons.account_balance_wallet_outlined,
+            ),
             _GameMetricCard("サイクル", "$cycleCount", Icons.loop),
             _GameMetricCard("卓移動", "$tableMoves", Icons.swap_horiz),
-            _GameMetricCard("シュー", "$shoe  /  残り $remaining枚", Icons.style_outlined),
+            _GameMetricCard(
+              "シュー",
+              "$shoe  /  残り $remaining枚",
+              Icons.style_outlined,
+            ),
           ],
         ),
         const SizedBox(height: 10),
@@ -827,7 +929,10 @@ class _GamePageState extends State<GamePage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text("倍賭け進行  ·  $betLabelにベット", style: const TextStyle(fontWeight: FontWeight.w700)),
+                Text(
+                  "倍賭け進行  ·  $betLabelにベット",
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 6,
@@ -866,14 +971,22 @@ class _GamePageState extends State<GamePage> {
           children: [
             Row(
               children: [
-                const Icon(Icons.grid_on, color: Color(0xff176b62)),
+                const Icon(Icons.grid_on, color: CasinoPalette.gold),
                 const SizedBox(width: 8),
-                const Expanded(child: Text("大路  ·  Big Road", style: TextStyle(fontWeight: FontWeight.w800))),
+                const Expanded(
+                  child: Text(
+                    "大路  ·  Big Road",
+                    style: TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
                 Text("${_road.cells.length}件"),
               ],
             ),
             const SizedBox(height: 4),
-            const Text("プレイヤー=青、バンカー=赤、タイ=緑の斜線。卓移動で大路をリセットします。", style: TextStyle(color: Color(0xff667085), fontSize: 12)),
+            const Text(
+              "プレイヤー=赤、バンカー=青、タイ=緑の斜線。卓移動で大路をリセットします。",
+              style: TextStyle(color: CasinoPalette.mutedText, fontSize: 12),
+            ),
             const SizedBox(height: 10),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
@@ -888,9 +1001,16 @@ class _GamePageState extends State<GamePage> {
                             width: 30,
                             height: 30,
                             child: Center(
-                              child: byPosition[RoadPosition(column, row)] == null
+                              child:
+                                  byPosition[RoadPosition(column, row)] == null
                                   ? const SizedBox.shrink()
-                                  : _RoadMarker(cell: byPosition[RoadPosition(column, row)]!),
+                                  : _RoadMarker(
+                                      cell:
+                                          byPosition[RoadPosition(
+                                            column,
+                                            row,
+                                          )]!,
+                                    ),
                             ),
                           ),
                       ],
@@ -908,23 +1028,55 @@ class _GamePageState extends State<GamePage> {
     final session = _result!.sessions.isEmpty ? null : _result!.sessions.first;
     final reason = session?.endReason.japanese ?? "終了";
     return Card(
-      color: const Color(0xffe8f4ee),
+      color: CasinoPalette.surfaceRaised,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text("セッション終了：$reason", style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+            Text(
+              "セッション終了：$reason",
+              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
+            ),
             const SizedBox(height: 6),
-            Text("最終残高 ${(session?.finalBalance ?? 0).toStringAsFixed(2)}  ·  損益 ${(session?.netResult ?? 0).toStringAsFixed(2)}"),
-            Text("ハンド ${session?.handCount ?? 0}  ·  卓移動 ${session?.tableMoves ?? 0}  ·  サイクル ${session?.cycleCount ?? 0}"),
+            Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text:
+                        "最終残高 ${(session?.finalBalance ?? 0).toStringAsFixed(2)}  ·  損益 ",
+                  ),
+                  TextSpan(
+                    text: (session?.netResult ?? 0).toStringAsFixed(2),
+                    style: TextStyle(
+                      color: (session?.netResult ?? 0) >= 0
+                          ? CasinoPalette.profit
+                          : CasinoPalette.loss,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Text(
+              "ハンド ${session?.handCount ?? 0}  ·  卓移動 ${session?.tableMoves ?? 0}  ·  サイクル ${session?.cycleCount ?? 0}",
+            ),
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
-                FilledButton.icon(onPressed: _restartSameSession, icon: const Icon(Icons.replay), label: const Text("同じ条件でもう一度")),
-                OutlinedButton.icon(onPressed: widget.onHome ?? () => Navigator.of(context).maybePop(), icon: const Icon(Icons.home_outlined), label: const Text("ホームへ戻る")),
+                FilledButton.icon(
+                  onPressed: _restartSameSession,
+                  icon: const Icon(Icons.replay),
+                  label: const Text("同じ条件でもう一度"),
+                ),
+                OutlinedButton.icon(
+                  onPressed:
+                      widget.onHome ?? () => Navigator.of(context).maybePop(),
+                  icon: const Icon(Icons.home_outlined),
+                  label: const Text("ホームへ戻る"),
+                ),
               ],
             ),
           ],
@@ -951,14 +1103,23 @@ class _GameMetricCard extends StatelessWidget {
         padding: const EdgeInsets.all(11),
         child: Row(
           children: [
-            Icon(icon, color: const Color(0xff176b62), size: 20),
+            Icon(icon, color: CasinoPalette.gold, size: 20),
             const SizedBox(width: 8),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(label, style: const TextStyle(color: Color(0xff667085), fontSize: 11)),
-                  Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
+                  Text(
+                    label,
+                    style: const TextStyle(
+                      color: CasinoPalette.mutedText,
+                      fontSize: 11,
+                    ),
+                  ),
+                  Text(
+                    value,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
                 ],
               ),
             ),
@@ -979,13 +1140,20 @@ class _StepChip extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
     decoration: BoxDecoration(
-      color: active ? const Color(0xff176b62) : const Color(0xfff1f4f6),
+      color: active ? CasinoPalette.gold : CasinoPalette.surfaceRaised,
       borderRadius: BorderRadius.circular(18),
-      border: Border.all(color: active ? const Color(0xff176b62) : const Color(0xffd6dee5)),
+      border: Border.all(
+        color: active ? CasinoPalette.gold : CasinoPalette.border,
+      ),
     ),
     child: Text(
-      amount == amount.roundToDouble() ? amount.toInt().toString() : amount.toStringAsFixed(2),
-      style: TextStyle(color: active ? Colors.white : const Color(0xff344054), fontWeight: FontWeight.w700),
+      amount == amount.roundToDouble()
+          ? amount.toInt().toString()
+          : amount.toStringAsFixed(2),
+      style: TextStyle(
+        color: active ? CasinoPalette.background : CasinoPalette.cream,
+        fontWeight: FontWeight.w700,
+      ),
     ),
   );
 }
@@ -997,24 +1165,49 @@ class _PlayingCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final red = card.suit == domain.Suit.hearts || card.suit == domain.Suit.diamonds;
-    final color = red ? const Color(0xffc62835) : const Color(0xff18212b);
+    final red =
+        card.suit == domain.Suit.hearts || card.suit == domain.Suit.diamonds;
+    final color = red ? CasinoPalette.cardRed : CasinoPalette.cardInk;
     return Container(
       width: 58,
       height: 86,
       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
       decoration: BoxDecoration(
-        color: const Color(0xfffffefb),
+        color: CasinoPalette.cardFace,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xffd5d8dc)),
-        boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 4, offset: Offset(1, 2))],
+        border: Border.all(color: CasinoPalette.border),
+        boxShadow: const [
+          BoxShadow(
+            color: CasinoPalette.shadow,
+            blurRadius: 4,
+            offset: Offset(1, 2),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(card.rank.shortName, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 16, height: 1)),
-          Text(card.suit.mark, style: TextStyle(color: color, fontSize: 13, height: 1)),
-          Expanded(child: Center(child: Text(card.suit.mark, style: TextStyle(color: color, fontSize: 30, height: 1)))),
+          Text(
+            card.rank.shortName,
+            style: TextStyle(
+              color: color,
+              fontWeight: FontWeight.w800,
+              fontSize: 16,
+              height: 1,
+            ),
+          ),
+          Text(
+            card.suit.mark,
+            style: TextStyle(color: color, fontSize: 13, height: 1),
+          ),
+          Expanded(
+            child: Center(
+              child: Text(
+                card.suit.mark,
+                style: TextStyle(color: color, fontSize: 30, height: 1),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -1029,11 +1222,13 @@ class _EmptyCard extends StatelessWidget {
     width: 58,
     height: 86,
     decoration: BoxDecoration(
-      color: Colors.white.withValues(alpha: 0.08),
+      color: CasinoPalette.cream.withValues(alpha: 0.08),
       borderRadius: BorderRadius.circular(8),
-      border: Border.all(color: Colors.white38),
+      border: Border.all(color: CasinoPalette.cream38),
     ),
-    child: const Center(child: Icon(Icons.style_outlined, color: Colors.white54)),
+    child: const Center(
+      child: Icon(Icons.style_outlined, color: CasinoPalette.cream54),
+    ),
   );
 }
 
@@ -1045,11 +1240,12 @@ class _RoadMarker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final initialTie = cell.outcome == HandOutcome.tie;
+    final casinoColors = CasinoColors.of(context);
     final color = initialTie
-        ? const Color(0xff25945b)
+        ? casinoColors.tie
         : cell.outcome == HandOutcome.playerWin
-            ? const Color(0xff347ec1)
-            : const Color(0xffd14954);
+        ? casinoColors.player
+        : casinoColors.banker;
     return SizedBox(
       width: 23,
       height: 23,
@@ -1070,7 +1266,14 @@ class _RoadMarker extends StatelessWidget {
             Positioned(
               right: -2,
               bottom: -3,
-              child: Text("${cell.tieCount}", style: const TextStyle(fontSize: 8, color: Color(0xff187342), fontWeight: FontWeight.w800)),
+              child: Text(
+                "${cell.tieCount}",
+                style: const TextStyle(
+                  fontSize: 8,
+                  color: CasinoPalette.tie,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
             ),
         ],
       ),
@@ -1082,15 +1285,20 @@ class _TieSlashPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final paint = Paint()
-      ..color = const Color(0xff1d9a59)
+      ..color = CasinoPalette.tie
       ..strokeWidth = 2.5
       ..strokeCap = StrokeCap.round;
-    canvas.drawLine(Offset(size.width * 0.2, size.height * 0.8), Offset(size.width * 0.8, size.height * 0.2), paint);
+    canvas.drawLine(
+      Offset(size.width * 0.2, size.height * 0.8),
+      Offset(size.width * 0.8, size.height * 0.2),
+      paint,
+    );
   }
 
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
+
 // Game playback and table displays are implemented below.
 class SimulatorPage extends StatefulWidget {
   const SimulatorPage({super.key, this.onHome});
@@ -1439,12 +1647,12 @@ class _SimulatorPageState extends State<SimulatorPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      backgroundColor: const Color(0xfff4f6f8),
+      backgroundColor: CasinoPalette.background,
       appBar: AppBar(
         title: const Text('Baccarat Lab'),
         centerTitle: false,
-        backgroundColor: const Color(0xff10253d),
-        foregroundColor: Colors.white,
+        backgroundColor: CasinoPalette.background,
+        foregroundColor: CasinoPalette.cream,
         actions: [
           if (widget.onHome != null)
             IconButton(
@@ -1490,7 +1698,7 @@ class _SimulatorPageState extends State<SimulatorPage> {
               const Text(
                 'シミュレーションは娯楽・検証用です。実際のゲーム結果を予測するものではありません。',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: Color(0xff667085), fontSize: 12),
+                style: TextStyle(color: CasinoPalette.mutedText, fontSize: 12),
               ),
             ],
           ),
@@ -1504,7 +1712,7 @@ class _SimulatorPageState extends State<SimulatorPage> {
     decoration: BoxDecoration(
       borderRadius: BorderRadius.circular(18),
       gradient: const LinearGradient(
-        colors: [Color(0xff153454), Color(0xff235276)],
+        colors: [CasinoPalette.felt, CasinoPalette.feltHighlight],
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
       ),
@@ -1526,14 +1734,14 @@ class _SimulatorPageState extends State<SimulatorPage> {
                   Text(
                     '戦略を、何千回でも試す。',
                     style: theme.textTheme.headlineSmall?.copyWith(
-                      color: Colors.white,
+                      color: CasinoPalette.gold,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                   const SizedBox(height: 8),
                   const Text(
                     '8デッキのバカラを再現し、マーチンゲール戦略の結果を比較します。',
-                    style: TextStyle(color: Color(0xffd9e7f2)),
+                    style: TextStyle(color: CasinoPalette.mutedText),
                   ),
                 ],
               ),
@@ -1753,7 +1961,7 @@ class _SimulatorPageState extends State<SimulatorPage> {
     child: _savedConditions.isEmpty
         ? Text(
             _loadError ?? '保存した条件はありません。右上の保存ボタンから追加できます。',
-            style: const TextStyle(color: Color(0xff667085)),
+            style: const TextStyle(color: CasinoPalette.mutedText),
           )
         : Wrap(
             spacing: 8,
@@ -1788,8 +1996,8 @@ class _SimulatorPageState extends State<SimulatorPage> {
               label: Text(_running ? 'キャンセル' : 'シミュレーション実行'),
               style: FilledButton.styleFrom(
                 backgroundColor: _running
-                    ? const Color(0xffa13c3c)
-                    : const Color(0xff176b62),
+                    ? CasinoPalette.loss
+                    : CasinoPalette.gold,
                 padding: const EdgeInsets.symmetric(
                   horizontal: 20,
                   vertical: 16,
@@ -1831,7 +2039,7 @@ class _SimulatorPageState extends State<SimulatorPage> {
           const SizedBox(height: 6),
           Text(
             '進捗 ${(100 * _progress).toStringAsFixed(1)}%',
-            style: const TextStyle(color: Color(0xff667085)),
+            style: const TextStyle(color: CasinoPalette.mutedText),
           ),
         ],
       ],
@@ -1862,19 +2070,22 @@ class _SimulatorPageState extends State<SimulatorPage> {
               value: _percent(result.targetReachedRate),
               detail:
                   '95% CI ${_percent(result.targetReached95Ci.low)} – ${_percent(result.targetReached95Ci.high)}',
-              color: const Color(0xff176b62),
+              color: CasinoPalette.profit,
             ),
             _MetricCard(
               label: '破産率',
               value: _percent(result.bankruptcyRate),
               detail: '最大ベット終了を含む',
-              color: const Color(0xffa13c3c),
+              color: CasinoPalette.loss,
             ),
             _MetricCard(
               label: '期待収支 / セッション',
               value: _money(result.expectedNetResult),
               detail:
                   '95% CI ${_money(result.expectedNet95Ci.low)} – ${_money(result.expectedNet95Ci.high)}',
+              color: result.expectedNetResult >= 0
+                  ? CasinoPalette.profit
+                  : CasinoPalette.loss,
             ),
             _MetricCard(
               label: '平均ハンド数',
@@ -1940,19 +2151,47 @@ class _SimulatorPageState extends State<SimulatorPage> {
                                 DataCell(Text('${row.hand}')),
                                 DataCell(Text(row.stage.japanese)),
                                 DataCell(
-                                  Text('${row.betOn.name} ${_money(row.bet)}'),
+                                  Text(
+                                    '${row.betOn.name} ${_money(row.bet)}',
+                                    style: TextStyle(
+                                      color: switch (row.betOn) {
+                                        BetSide.player => CasinoPalette.player,
+                                        BetSide.banker => CasinoPalette.banker,
+                                        BetSide.tie => CasinoPalette.tie,
+                                      },
+                                    ),
+                                  ),
                                 ),
                                 DataCell(
                                   Text(
                                     '${row.playerCards.join(' ')} (${row.playerTotal})',
+                                    style: const TextStyle(
+                                      color: CasinoPalette.player,
+                                    ),
                                   ),
                                 ),
                                 DataCell(
                                   Text(
                                     '${row.bankerCards.join(' ')} (${row.bankerTotal})',
+                                    style: const TextStyle(
+                                      color: CasinoPalette.banker,
+                                    ),
                                   ),
                                 ),
-                                DataCell(Text(row.outcome.japanese)),
+                                DataCell(
+                                  Text(
+                                    row.outcome.japanese,
+                                    style: TextStyle(
+                                      color: switch (row.outcome) {
+                                        HandOutcome.playerWin =>
+                                          CasinoPalette.player,
+                                        HandOutcome.bankerWin =>
+                                          CasinoPalette.banker,
+                                        HandOutcome.tie => CasinoPalette.tie,
+                                      },
+                                    ),
+                                  ),
+                                ),
                                 DataCell(Text(_money(row.balance))),
                               ],
                             ),
@@ -2017,10 +2256,10 @@ class _SimulatorPageState extends State<SimulatorPage> {
   }) => Card(
     elevation: 0,
     margin: EdgeInsets.zero,
-    color: Colors.white,
+    color: CasinoPalette.surface,
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(16),
-      side: const BorderSide(color: Color(0xffe1e7ec)),
+      side: const BorderSide(color: CasinoPalette.border),
     ),
     child: Padding(
       padding: const EdgeInsets.all(20),
@@ -2044,7 +2283,7 @@ class _SimulatorPageState extends State<SimulatorPage> {
                     Text(
                       subtitle,
                       style: const TextStyle(
-                        color: Color(0xff667085),
+                        color: CasinoPalette.mutedText,
                         fontSize: 13,
                       ),
                     ),
@@ -2079,16 +2318,16 @@ class _MetricCard extends StatelessWidget {
     constraints: const BoxConstraints(minWidth: 172, maxWidth: 240),
     padding: const EdgeInsets.all(16),
     decoration: BoxDecoration(
-      color: const Color(0xfff7f9fa),
+      color: CasinoPalette.surfaceRaised,
       borderRadius: BorderRadius.circular(12),
-      border: Border.all(color: const Color(0xffe6ebef)),
+      border: Border.all(color: CasinoPalette.border),
     ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           label,
-          style: const TextStyle(color: Color(0xff667085), fontSize: 12),
+          style: const TextStyle(color: CasinoPalette.mutedText, fontSize: 12),
         ),
         const SizedBox(height: 7),
         Text(
@@ -2103,7 +2342,10 @@ class _MetricCard extends StatelessWidget {
           const SizedBox(height: 5),
           Text(
             detail!,
-            style: const TextStyle(color: Color(0xff667085), fontSize: 11),
+            style: const TextStyle(
+              color: CasinoPalette.mutedText,
+              fontSize: 11,
+            ),
           ),
         ],
       ],
@@ -2121,15 +2363,16 @@ class _Histogram extends StatelessWidget {
       return const Center(child: Text('分布データがありません'));
     }
     return CustomPaint(
-      painter: _HistogramPainter(bins),
+      painter: _HistogramPainter(bins, CasinoColors.of(context)),
       child: const SizedBox.expand(),
     );
   }
 }
 
 class _HistogramPainter extends CustomPainter {
-  _HistogramPainter(this.bins);
+  _HistogramPainter(this.bins, this.colors);
   final List<HistogramBin> bins;
+  final CasinoColors colors;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2146,16 +2389,15 @@ class _HistogramPainter extends CustomPainter {
         .map((bin) => bin.count)
         .reduce((a, b) => a > b ? a : b);
     final grid = Paint()
-      ..color = const Color(0xffe6ebef)
+      ..color = CasinoPalette.border
       ..strokeWidth = 1;
-    final bar = Paint()..color = const Color(0xff2a7b70);
     final textPainter = TextPainter(textDirection: TextDirection.ltr);
     for (var line = 0; line <= 4; line++) {
       final y = chart.bottom - chart.height * line / 4;
       canvas.drawLine(Offset(chart.left, y), Offset(chart.right, y), grid);
       textPainter.text = TextSpan(
         text: (maxCount * line / 4).round().toString(),
-        style: const TextStyle(fontSize: 10, color: Color(0xff667085)),
+        style: const TextStyle(fontSize: 10, color: CasinoPalette.mutedText),
       );
       textPainter.layout();
       textPainter.paint(canvas, Offset(0, y - textPainter.height / 2));
@@ -2164,6 +2406,12 @@ class _HistogramPainter extends CustomPainter {
     for (var i = 0; i < bins.length; i++) {
       final bin = bins[i];
       final height = chart.height * bin.count / maxCount;
+      final bar = Paint()
+        ..color = bin.toExclusive <= 0
+            ? colors.loss
+            : bin.fromInclusive >= 0
+            ? colors.profit
+            : colors.gold;
       final rect = Rect.fromLTWH(
         chart.left + i * slotWidth + slotWidth * .12,
         chart.bottom - height,
@@ -2178,7 +2426,7 @@ class _HistogramPainter extends CustomPainter {
     textPainter.text = TextSpan(
       text:
           '${bins.first.fromInclusive}        最終収支（ユニット）        ${bins.last.toExclusive}',
-      style: const TextStyle(fontSize: 10, color: Color(0xff667085)),
+      style: const TextStyle(fontSize: 10, color: CasinoPalette.mutedText),
     );
     textPainter.layout(maxWidth: chart.width);
     textPainter.paint(canvas, Offset(chart.left, chart.bottom + 8));
@@ -2202,7 +2450,7 @@ class _SectionLabel extends StatelessWidget {
       style: const TextStyle(
         fontSize: 14,
         fontWeight: FontWeight.w700,
-        color: Color(0xff344054),
+        color: CasinoPalette.gold,
       ),
     ),
   );
@@ -2214,13 +2462,13 @@ class _VersionTag extends StatelessWidget {
   Widget build(BuildContext context) => Container(
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
     decoration: BoxDecoration(
-      color: Colors.white.withValues(alpha: .12),
+      color: CasinoPalette.cream.withValues(alpha: .12),
       borderRadius: BorderRadius.circular(20),
-      border: Border.all(color: Colors.white.withValues(alpha: .22)),
+      border: Border.all(color: CasinoPalette.cream.withValues(alpha: .22)),
     ),
     child: const Text(
       '8 decks  ·  deterministic RNG',
-      style: TextStyle(color: Colors.white, fontSize: 12),
+      style: TextStyle(color: CasinoPalette.cream, fontSize: 12),
     ),
   );
 }
@@ -2228,15 +2476,16 @@ class _VersionTag extends StatelessWidget {
 String _percent(double value) => '${(value * 100).toStringAsFixed(2)}%';
 String _money(double value) =>
     '${value >= 0 ? '+' : ''}${value.toStringAsFixed(2)}';
+
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: const Color(0xfff4f6f8),
+    backgroundColor: CasinoPalette.background,
     appBar: AppBar(
       title: const Text("Baccarat Lab"),
-      backgroundColor: const Color(0xff10253d),
-      foregroundColor: Colors.white,
+      backgroundColor: CasinoPalette.background,
+      foregroundColor: CasinoPalette.cream,
     ),
     body: Center(
       child: ConstrainedBox(
@@ -2248,8 +2497,11 @@ class HomePage extends StatelessWidget {
               padding: const EdgeInsets.all(28),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(24),
+                border: Border.all(
+                  color: CasinoPalette.gold.withValues(alpha: 0.55),
+                ),
                 gradient: const LinearGradient(
-                  colors: [Color(0xff153454), Color(0xff235276)],
+                  colors: [CasinoPalette.felt, CasinoPalette.feltHighlight],
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                 ),
@@ -2257,11 +2509,31 @@ class HomePage extends StatelessWidget {
               child: const Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text("Baccarat Lab", style: TextStyle(color: Colors.white, fontSize: 32, fontWeight: FontWeight.w800)),
+                  Text(
+                    "Baccarat Lab",
+                    style: TextStyle(
+                      color: CasinoPalette.gold,
+                      fontSize: 32,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
                   SizedBox(height: 12),
-                  Text("バカラ戦略シミュレーター", style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w700)),
+                  Text(
+                    "バカラ戦略シミュレーター",
+                    style: TextStyle(
+                      color: CasinoPalette.cream,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                   SizedBox(height: 8),
-                  Text("戦略と予算を選んで、シミュレーション結果を確認できます。", style: TextStyle(color: Color(0xffd9e7f2), fontSize: 15)),
+                  Text(
+                    "戦略と予算を選んで、シミュレーション結果を確認できます。",
+                    style: TextStyle(
+                      color: CasinoPalette.mutedText,
+                      fontSize: 15,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -2273,7 +2545,9 @@ class HomePage extends StatelessWidget {
               primary: true,
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
-                  builder: (_) => SimpleWizardPage(onHome: () => Navigator.of(context).pop()),
+                  builder: (_) => SimpleWizardPage(
+                    onHome: () => Navigator.of(context).pop(),
+                  ),
                 ),
               ),
             ),
@@ -2286,7 +2560,9 @@ class HomePage extends StatelessWidget {
                 MaterialPageRoute<void>(
                   builder: (_) => GamePage(
                     config: const SimulatorConfig(sessionCount: 1),
-                    onHome: () => Navigator.of(context).popUntil((route) => route.isFirst),
+                    onHome: () =>
+                        Navigator.of(context)
+                            .popUntil((route) => route.isFirst),
                   ),
                 ),
               ),
@@ -2298,18 +2574,24 @@ class HomePage extends StatelessWidget {
               icon: Icons.tune,
               onTap: () => Navigator.of(context).push(
                 MaterialPageRoute<void>(
-                  builder: (_) => SimulatorPage(onHome: () => Navigator.of(context).pop()),
+                  builder: (_) =>
+                      SimulatorPage(onHome: () => Navigator.of(context).pop()),
                 ),
               ),
             ),
             const SizedBox(height: 30),
-            const Text("シミュレーションは検証用です。実際のゲーム結果を予測するものではありません。", textAlign: TextAlign.center, style: TextStyle(color: Color(0xff667085), fontSize: 12)),
+            const Text(
+              "シミュレーションは検証用です。実際のゲーム結果を予測するものではありません。",
+              textAlign: TextAlign.center,
+              style: TextStyle(color: CasinoPalette.mutedText, fontSize: 12),
+            ),
           ],
         ),
       ),
     ),
   );
 }
+
 class _HomeAction extends StatelessWidget {
   const _HomeAction({
     required this.title,
@@ -2329,7 +2611,10 @@ class _HomeAction extends StatelessWidget {
     margin: EdgeInsets.zero,
     shape: RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(18),
-      side: BorderSide(color: primary ? const Color(0xff176b62) : const Color(0xffd6dee5), width: primary ? 2 : 1),
+      side: BorderSide(
+        color: primary ? CasinoPalette.gold : CasinoPalette.border,
+        width: primary ? 2 : 1,
+      ),
     ),
     child: InkWell(
       onTap: onTap,
@@ -2338,15 +2623,24 @@ class _HomeAction extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
         child: Row(
           children: [
-            Icon(icon, size: 34, color: const Color(0xff176b62)),
+            Icon(icon, size: 34, color: CasinoPalette.gold),
             const SizedBox(width: 18),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                   const SizedBox(height: 5),
-                  Text(description, style: const TextStyle(color: Color(0xff667085))),
+                  Text(
+                    description,
+                    style: const TextStyle(color: CasinoPalette.mutedText),
+                  ),
                 ],
               ),
             ),
@@ -2357,8 +2651,16 @@ class _HomeAction extends StatelessWidget {
     ),
   );
 }
+
 class _WizardBudget {
-  const _WizardBudget(this.title, this.description, this.bankroll, this.maxBet, this.maxSteps, {this.bankruptcy = false});
+  const _WizardBudget(
+    this.title,
+    this.description,
+    this.bankroll,
+    this.maxBet,
+    this.maxSteps, {
+    this.bankruptcy = false,
+  });
   final String title;
   final String description;
   final int bankroll;
@@ -2366,18 +2668,28 @@ class _WizardBudget {
   final int maxSteps;
   final bool bankruptcy;
 }
+
 const _wizardBudgets = [
   _WizardBudget("予算255", "8連敗まで許容 / 最大ベット128ユニット", 255, 128, 7),
   _WizardBudget("予算511", "9連敗まで許容 / 最大ベット256ユニット", 511, 256, 8),
   _WizardBudget("予算1023", "10連敗まで許容 / 最大ベット512ユニット", 1023, 512, 9),
-  _WizardBudget("破産するまで実行", "目標なし / 最大ベット256 / 9連敗で終了", 511, 256, 8, bankruptcy: true),
+  _WizardBudget(
+    "破産するまで実行",
+    "目標なし / 最大ベット256 / 9連敗で終了",
+    511,
+    256,
+    8,
+    bankruptcy: true,
+  ),
 ];
+
 class SimpleWizardPage extends StatefulWidget {
   const SimpleWizardPage({super.key, required this.onHome});
   final VoidCallback onHome;
   @override
   State<SimpleWizardPage> createState() => _SimpleWizardPageState();
 }
+
 class _SimpleWizardPageState extends State<SimpleWizardPage> {
   final _engine = const SimulationEngine();
   BetTargetPreset? _strategy;
@@ -2398,9 +2710,11 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
       widget.onHome();
       return;
     }
-    setState(() => _step = _step == 3
-        ? (_budget?.bankruptcy == true ? 1 : 2)
-        : _step - 1);
+    setState(
+      () => _step = _step == 3
+          ? (_budget?.bankruptcy == true ? 1 : 2)
+          : _step - 1,
+    );
   }
 
   SimulatorConfig _configForSeed(int seed) {
@@ -2435,7 +2749,8 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
       MaterialPageRoute<void>(
         builder: (_) => GamePage(
           config: _configForSeed(seed),
-          onHome: () => Navigator.of(context).popUntil((route) => route.isFirst),
+          onHome: () =>
+              Navigator.of(context).popUntil((route) => route.isFirst),
         ),
       ),
     );
@@ -2465,9 +2780,8 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
       if (mounted) setState(() => _result = result);
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("実行できませんでした: $error")),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text("実行できませんでした: $error")));
       }
     } finally {
       if (mounted) {
@@ -2478,14 +2792,19 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
       }
     }
   }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    backgroundColor: const Color(0xfff4f6f8),
+    backgroundColor: CasinoPalette.background,
     appBar: AppBar(
       title: Text(_result == null ? "簡単シミュレーション" : "シミュレーション結果"),
-      backgroundColor: const Color(0xff10253d),
-      foregroundColor: Colors.white,
-      leading: IconButton(tooltip: "ホームへ戻る", onPressed: widget.onHome, icon: const Icon(Icons.home_outlined)),
+      backgroundColor: CasinoPalette.background,
+      foregroundColor: CasinoPalette.cream,
+      leading: IconButton(
+        tooltip: "ホームへ戻る",
+        onPressed: widget.onHome,
+        icon: const Icon(Icons.home_outlined),
+      ),
     ),
     body: Center(
       child: ConstrainedBox(
@@ -2504,7 +2823,10 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text("ステップ $_displayStep / $_stepCount", style: const TextStyle(fontWeight: FontWeight.w700)),
+              Text(
+                "ステップ $_displayStep / $_stepCount",
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
               const SizedBox(height: 10),
               LinearProgressIndicator(value: _displayStep / _stepCount),
             ],
@@ -2515,7 +2837,11 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
       if (_step > 0)
         Align(
           alignment: Alignment.centerLeft,
-          child: TextButton.icon(onPressed: _running ? null : _back, icon: const Icon(Icons.arrow_back), label: const Text("戻る")),
+          child: TextButton.icon(
+            onPressed: _running ? null : _back,
+            icon: const Icon(Icons.arrow_back),
+            label: const Text("戻る"),
+          ),
         ),
       if (_step == 0) _strategyStep(),
       if (_step == 1) _budgetStep(),
@@ -2526,13 +2852,21 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
   Widget _strategyStep() => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      const Text("戦略を選んでください", style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700)),
+      const Text(
+        "戦略を選んでください",
+        style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700),
+      ),
       const SizedBox(height: 14),
       for (final value in BetTargetPreset.values)
-        _choice(value.japanese, _strategyDescription(value), Icons.casino_outlined, () => setState(() {
-          _strategy = value;
-          _step = 1;
-        })),
+        _choice(
+          value.japanese,
+          _strategyDescription(value),
+          Icons.casino_outlined,
+          () => setState(() {
+            _strategy = value;
+            _step = 1;
+          }),
+        ),
     ],
   );
   String _strategyDescription(BetTargetPreset value) => switch (value) {
@@ -2546,26 +2880,44 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
   Widget _budgetStep() => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      const Text("予算を選んでください", style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700)),
+      const Text(
+        "予算を選んでください",
+        style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700),
+      ),
       const SizedBox(height: 14),
       for (final budget in _wizardBudgets)
-        _choice(budget.title, budget.description, budget.bankruptcy ? Icons.all_inclusive : Icons.account_balance_wallet_outlined, () => setState(() {
-          _budget = budget;
-          _target = null;
-          _step = budget.bankruptcy ? 3 : 2;
-        })),
+        _choice(
+          budget.title,
+          budget.description,
+          budget.bankruptcy
+              ? Icons.all_inclusive
+              : Icons.account_balance_wallet_outlined,
+          () => setState(() {
+            _budget = budget;
+            _target = null;
+            _step = budget.bankruptcy ? 3 : 2;
+          }),
+        ),
     ],
   );
   Widget _targetStep() => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      const Text("利益目標を選んでください", style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700)),
+      const Text(
+        "利益目標を選んでください",
+        style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700),
+      ),
       const SizedBox(height: 14),
       for (final target in const [50, 100, 200, 511])
-        _choice("+$targetユニット", "目標に到達した時点で1セッションを終了します", Icons.flag_outlined, () => setState(() {
-          _target = target;
-          _step = 3;
-        })),
+        _choice(
+          "+$targetユニット",
+          "目標に到達した時点で1セッションを終了します",
+          Icons.flag_outlined,
+          () => setState(() {
+            _target = target;
+            _step = 3;
+          }),
+        ),
     ],
   );
   Widget _confirmStep() {
@@ -2574,10 +2926,17 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text("条件を確認してください", style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700)),
+        const Text(
+          "条件を確認してください",
+          style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700),
+        ),
         const SizedBox(height: 14),
         _summary("戦略", strategy.japanese, 0),
-        _summary("予算", budget.bankruptcy ? "破産するまで実行" : "${budget.bankroll}ユニット", 1),
+        _summary(
+          "予算",
+          budget.bankruptcy ? "破産するまで実行" : "${budget.bankroll}ユニット",
+          1,
+        ),
         if (!budget.bankruptcy) _summary("利益目標", "+${_target ?? 50}ユニット", 2),
         _summary("最大ベット", "${budget.maxBet}ユニット", 1),
         _summary("セッション数", "10,000", 1),
@@ -2587,7 +2946,10 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
         if (budget.bankruptcy)
           const Padding(
             padding: EdgeInsets.fromLTRB(14, 0, 14, 12),
-            child: Text("最大ベット256、9連敗（損失511ユニット相当）で破産と判定します。", style: TextStyle(color: Color(0xff667085))),
+            child: Text(
+              "最大ベット256、9連敗（損失511ユニット相当）で破産と判定します。",
+              style: TextStyle(color: CasinoPalette.mutedText),
+            ),
           ),
         const SizedBox(height: 8),
         SizedBox(
@@ -2596,7 +2958,11 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
             onPressed: _running ? null : _run,
             icon: const Icon(Icons.play_arrow),
             label: const Text("シミュレーションを実行"),
-            style: FilledButton.styleFrom(backgroundColor: const Color(0xff176b62), padding: const EdgeInsets.symmetric(vertical: 18), textStyle: const TextStyle(fontSize: 17)),
+            style: FilledButton.styleFrom(
+              backgroundColor: CasinoPalette.gold,
+              padding: const EdgeInsets.symmetric(vertical: 18),
+              textStyle: const TextStyle(fontSize: 17),
+            ),
           ),
         ),
         const SizedBox(height: 10),
@@ -2606,7 +2972,9 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
             onPressed: _running ? null : _openGame,
             icon: const Icon(Icons.style_outlined),
             label: const Text("ゲーム画面で再生"),
-            style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+            ),
           ),
         ),
         if (_running) ...[
@@ -2614,11 +2982,16 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
           LinearProgressIndicator(value: _progress == 0 ? null : _progress),
           const SizedBox(height: 8),
           Text("進捗 ${(_progress * 100).toStringAsFixed(1)}%"),
-          TextButton.icon(onPressed: () => _token?.cancel(), icon: const Icon(Icons.stop_circle_outlined), label: const Text("キャンセル")),
+          TextButton.icon(
+            onPressed: () => _token?.cancel(),
+            icon: const Icon(Icons.stop_circle_outlined),
+            label: const Text("キャンセル"),
+          ),
         ],
       ],
     );
   }
+
   Widget _summary(String label, String value, int step) => Card(
     elevation: 0,
     margin: const EdgeInsets.only(bottom: 8),
@@ -2628,7 +3001,13 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
         child: Row(
           children: [
-            SizedBox(width: 105, child: Text(label, style: const TextStyle(color: Color(0xff667085)))),
+            SizedBox(
+              width: 105,
+              child: Text(
+                label,
+                style: const TextStyle(color: CasinoPalette.mutedText),
+              ),
+            ),
             Expanded(child: Text(value)),
             const Icon(Icons.edit_outlined, size: 18),
           ],
@@ -2636,10 +3015,18 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
       ),
     ),
   );
-  Widget _choice(String title, String description, IconData icon, VoidCallback onTap) => Card(
+  Widget _choice(
+    String title,
+    String description,
+    IconData icon,
+    VoidCallback onTap,
+  ) => Card(
     elevation: 0,
     margin: const EdgeInsets.only(bottom: 10),
-    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xffe1e7ec))),
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(14),
+      side: const BorderSide(color: CasinoPalette.border),
+    ),
     child: InkWell(
       onTap: _running ? null : onTap,
       borderRadius: BorderRadius.circular(14),
@@ -2647,15 +3034,24 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 18),
         child: Row(
           children: [
-            Icon(icon, size: 27, color: const Color(0xff176b62)),
+            Icon(icon, size: 27, color: CasinoPalette.gold),
             const SizedBox(width: 15),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(title, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                   const SizedBox(height: 4),
-                  Text(description, style: const TextStyle(color: Color(0xff667085))),
+                  Text(
+                    description,
+                    style: const TextStyle(color: CasinoPalette.mutedText),
+                  ),
                 ],
               ),
             ),
@@ -2675,9 +3071,15 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text("シミュレーション結果", style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700)),
+              const Text(
+                "シミュレーション結果",
+                style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700),
+              ),
               const SizedBox(height: 6),
-              Text("${result.completedSessions} / ${result.requestedSessions} セッション${result.wasCancelled ? " ・ キャンセル済み" : ""}", style: const TextStyle(color: Color(0xff667085))),
+              Text(
+                "${result.completedSessions} / ${result.requestedSessions} セッション${result.wasCancelled ? " ・ キャンセル済み" : ""}",
+                style: const TextStyle(color: CasinoPalette.mutedText),
+              ),
               const SizedBox(height: 12),
               SelectableText("使用シード: $_seed"),
             ],
@@ -2690,11 +3092,33 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
           spacing: 12,
           runSpacing: 12,
           children: [
-            _MetricCard(label: "破産までの平均ハンド数", value: result.averageHands.toStringAsFixed(1)),
-            _MetricCard(label: "破産までのハンド数（中央値）", value: result.medianHands.toStringAsFixed(1)),
-            _MetricCard(label: "平均サイクル数", value: result.averageCycles.toStringAsFixed(2)),
-            _MetricCard(label: "平均累積利益（破産損失前）", value: _money(result.averageCumulativeProfit), detail: "破産サイクルの511ユニット損失を差し引く前"),
-            _MetricCard(label: "平均最終収支", value: _money(result.averageFinalNetResult)),
+            _MetricCard(
+              label: "破産までの平均ハンド数",
+              value: result.averageHands.toStringAsFixed(1),
+            ),
+            _MetricCard(
+              label: "破産までのハンド数（中央値）",
+              value: result.medianHands.toStringAsFixed(1),
+            ),
+            _MetricCard(
+              label: "平均サイクル数",
+              value: result.averageCycles.toStringAsFixed(2),
+            ),
+            _MetricCard(
+              label: "平均累積利益（破産損失前）",
+              value: _money(result.averageCumulativeProfit),
+              detail: "破産サイクルの511ユニット損失を差し引く前",
+              color: result.averageCumulativeProfit >= 0
+                  ? CasinoPalette.profit
+                  : CasinoPalette.loss,
+            ),
+            _MetricCard(
+              label: "平均最終収支",
+              value: _money(result.averageFinalNetResult),
+              color: result.averageFinalNetResult >= 0
+                  ? CasinoPalette.profit
+                  : CasinoPalette.loss,
+            ),
           ],
         )
       else
@@ -2702,10 +3126,26 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
           spacing: 12,
           runSpacing: 12,
           children: [
-            _MetricCard(label: "目標到達率", value: _percent(result.targetReachedRate)),
-            _MetricCard(label: "破産率", value: _percent(result.bankruptcyRate), detail: "最大ベットでの終了を含む"),
-            _MetricCard(label: "平均最終収支", value: _money(result.averageFinalNetResult)),
-            _MetricCard(label: "平均ハンド数", value: result.averageHands.toStringAsFixed(1)),
+            _MetricCard(
+              label: "目標到達率",
+              value: _percent(result.targetReachedRate),
+            ),
+            _MetricCard(
+              label: "破産率",
+              value: _percent(result.bankruptcyRate),
+              detail: "最大ベットでの終了を含む",
+            ),
+            _MetricCard(
+              label: "平均最終収支",
+              value: _money(result.averageFinalNetResult),
+              color: result.averageFinalNetResult >= 0
+                  ? CasinoPalette.profit
+                  : CasinoPalette.loss,
+            ),
+            _MetricCard(
+              label: "平均ハンド数",
+              value: result.averageHands.toStringAsFixed(1),
+            ),
           ],
         ),
       if (!result.runUntilBankruptcy) ...[
@@ -2713,13 +3153,18 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
         Wrap(
           spacing: 8,
           children: [
-            for (final entry in result.endReasonCounts.entries.where((entry) => entry.value > 0))
+            for (final entry in result.endReasonCounts.entries.where(
+              (entry) => entry.value > 0,
+            ))
               Chip(label: Text("${entry.key.japanese}: ${entry.value}")),
           ],
         ),
       ],
       const SizedBox(height: 16),
-      const Text("最終収支の分布（10ユニット幅）", style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+      const Text(
+        "最終収支の分布（10ユニット幅）",
+        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+      ),
       const SizedBox(height: 8),
       SizedBox(height: 220, child: _Histogram(result.histogram)),
       const SizedBox(height: 18),
@@ -2732,11 +3177,21 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
           }),
           icon: const Icon(Icons.tune),
           label: const Text("条件を変えて再実行"),
-          style: FilledButton.styleFrom(backgroundColor: const Color(0xff176b62), padding: const EdgeInsets.symmetric(vertical: 17)),
+          style: FilledButton.styleFrom(
+            backgroundColor: CasinoPalette.gold,
+            padding: const EdgeInsets.symmetric(vertical: 17),
+          ),
         ),
       ),
       const SizedBox(height: 10),
-      OutlinedButton.icon(onPressed: widget.onHome, icon: const Icon(Icons.home_outlined), label: const Text("ホームへ戻る"), style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 15))),
+      OutlinedButton.icon(
+        onPressed: widget.onHome,
+        icon: const Icon(Icons.home_outlined),
+        label: const Text("ホームへ戻る"),
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(vertical: 15),
+        ),
+      ),
     ],
   );
 }
