@@ -15,6 +15,28 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> scrollToText(
+    WidgetTester tester,
+    String text, {
+    required double dragDistance,
+  }) async {
+    final target = find.text(text);
+    final list = find.byType(ListView).first;
+    var attempt = 0;
+    while (target.evaluate().isEmpty && attempt < 20) {
+      await tester.drag(list, Offset(0, dragDistance));
+      await tester.pumpAndSettle();
+      attempt++;
+    }
+    expect(
+      target,
+      findsOneWidget,
+      reason: "スクロール後に「$text」が生成される",
+    );
+    await tester.ensureVisible(target);
+    await tester.pumpAndSettle();
+  }
+
   testWidgets("ホームから簡単・詳細シミュレーションを選べる", (tester) async {
     await tester.pumpWidget(const BaccaratSimulatorApp());
     await tester.pumpAndSettle();
@@ -173,19 +195,11 @@ void main() {
     expect(find.text("ゲーム画面"), findsOneWidget);
     expect(find.text("シード指定"), findsOneWidget);
     expect(find.text("大路 OFF"), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text("大路  ·  Big Road"),
-      250,
-      scrollable: find.byType(Scrollable).first,
-    );
+    await scrollToText(tester, "大路  ·  Big Road", dragDistance: -500);
     expect(find.text("大路  ·  Big Road"), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    await tester.scrollUntilVisible(
-      find.text("再生／再開"),
-      250,
-      scrollable: find.byType(Scrollable).first,
-    );
+    await scrollToText(tester, "再生／再開", dragDistance: 500);
     await tester.tap(find.text("再生／再開"));
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text("一時停止"), findsOneWidget);
