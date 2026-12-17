@@ -40,8 +40,13 @@ class DetailedHandLog {
     required this.session,
     required this.hand,
     required this.shoe,
+    required this.shoeAfterHand,
     required this.tableMoves,
+    required this.tableMovesAfterHand,
+    required this.movedToNewTable,
+    required this.startedNewShoe,
     required this.stage,
+    required this.lossStepAtBet,
     required this.betOn,
     required this.bet,
     required this.playerCards,
@@ -50,13 +55,21 @@ class DetailedHandLog {
     required this.bankerTotal,
     required this.outcome,
     required this.balance,
+    required this.cycleCount,
+    required this.cardsRemaining,
+    required this.cardsRemainingBeforeHand,
   });
 
   final int session;
   final int hand;
   final int shoe;
+  final int shoeAfterHand;
   final int tableMoves;
+  final int tableMovesAfterHand;
+  final bool movedToNewTable;
+  final bool startedNewShoe;
   final StrategyStage stage;
+  final int lossStepAtBet;
   final BetSide betOn;
   final double bet;
   final List<Card> playerCards;
@@ -65,21 +78,32 @@ class DetailedHandLog {
   final int bankerTotal;
   final HandOutcome outcome;
   final double balance;
+  final int cycleCount;
+  final int cardsRemaining;
+  final int cardsRemainingBeforeHand;
 
   List<String> toCsvRow() => [
-    '$session',
-    '$hand',
-    '$shoe',
-    '$tableMoves',
+    "$session",
+    "$hand",
+    "$shoe",
+    "$shoeAfterHand",
+    "$tableMoves",
+    "$tableMovesAfterHand",
+    "$movedToNewTable",
+    "$startedNewShoe",
     stage.japanese,
+    "$lossStepAtBet",
     betOn.name,
     _number(bet),
-    playerCards.map((card) => card.shortLabel).join(' '),
-    '$playerTotal',
-    bankerCards.map((card) => card.shortLabel).join(' '),
-    '$bankerTotal',
+    playerCards.map((card) => card.shortLabel).join(" "),
+    "$playerTotal",
+    bankerCards.map((card) => card.shortLabel).join(" "),
+    "$bankerTotal",
     outcome.japanese,
     _number(balance),
+    "$cycleCount",
+    "$cardsRemaining",
+    "$cardsRemainingBeforeHand",
   ];
 }
 
@@ -169,8 +193,13 @@ class SimulationResult {
         'session',
         'hand',
         'shoe',
+        'shoe_after_hand',
         'table_moves',
+        'table_moves_after_hand',
+        'moved_to_new_table',
+        'started_new_shoe',
         'stage',
+        'loss_step_at_bet',
         'bet_on',
         'bet',
         'player_cards',
@@ -179,6 +208,9 @@ class SimulationResult {
         'banker_total',
         'outcome',
         'balance',
+        'cycle_count',
+        'cards_remaining',
+        'cards_remaining_before_hand',
       ],
       for (final row in details) row.toCsvRow(),
     ];
@@ -321,6 +353,10 @@ class SimulationEngine {
           random: decisionRandom,
         ),
       );
+      final cardsRemainingBeforeHand = shoe.cardsRemaining;
+      final handShoeIndex = shoeIndex;
+      final handTableMoves = tableMoves;
+      final lossStepAtBet = lossStep;
       final hand = BaccaratHand.deal(shoe);
       if (hand == null) {
         shoeIndex++;
@@ -354,27 +390,6 @@ class SimulationEngine {
         maxBet: config.maxBet,
         maxSteps: config.maxSteps,
         maxBetLossAction: config.maxBetLossAction,
-      );
-      details.addAll(
-        keepDetails
-            ? [
-                DetailedHandLog(
-                  session: sessionIndex + 1,
-                  hand: hands,
-                  shoe: shoeIndex + 1,
-                  tableMoves: tableMoves,
-                  stage: transition.stageAtBet,
-                  betOn: betOn,
-                  bet: wager,
-                  playerCards: hand.playerCards,
-                  playerTotal: hand.playerTotal,
-                  bankerCards: hand.bankerCards,
-                  bankerTotal: hand.bankerTotal,
-                  outcome: hand.outcome,
-                  balance: balance,
-                ),
-              ]
-            : const [],
       );
 
       if (hand.outcome != HandOutcome.tie) previousOutcome = hand.outcome;
@@ -413,6 +428,7 @@ class SimulationEngine {
         }
       }
 
+      if (keepDetails) details.add(DetailedHandLog(session: sessionIndex + 1, hand: hands, shoe: handShoeIndex + 1, shoeAfterHand: shoeIndex + 1, tableMoves: handTableMoves, tableMovesAfterHand: tableMoves, movedToNewTable: transition.moveToNewTable, startedNewShoe: transition.startNewShoe, stage: transition.stageAtBet, lossStepAtBet: lossStepAtBet, betOn: betOn, bet: wager, playerCards: hand.playerCards, playerTotal: hand.playerTotal, bankerCards: hand.bankerCards, bankerTotal: hand.bankerTotal, outcome: hand.outcome, balance: balance, cycleCount: completedCycles, cardsRemaining: shoe.cardsRemaining, cardsRemainingBeforeHand: cardsRemainingBeforeHand));
       if (reason == null &&
           transition.moveToNewTable &&
           config.maxTableMoves != null &&

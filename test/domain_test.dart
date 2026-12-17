@@ -624,4 +624,25 @@ void main() {
       }
     });
   });
+  test("ゲーム用の1ハンドログは既存セッション結果と一致する", () async {
+    const config = SimulatorConfig(
+      masterSeed: 8675309,
+      sessionCount: 1,
+      initialBankroll: 1000000,
+      profitTarget: 1000000,
+      maxHands: 12,
+      maxBetLossAction: MaxBetLossAction.continueAtMaximum,
+    );
+    final result = await const SimulationEngine().run(
+      config,
+      collectDetails: true,
+    );
+    final session = result.sessions.single;
+    expect(session.handCount, 12);
+    expect(session.details, hasLength(session.handCount));
+    expect(session.details.last.balance, session.finalBalance);
+    expect(session.details.last.cycleCount, session.cycleCount);
+    expect(session.details.every((hand) => hand.cardsRemaining >= 0), isTrue);
+  });
+
 }

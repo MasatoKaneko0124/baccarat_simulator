@@ -1,15 +1,1058 @@
+import 'dart:async';
 import 'dart:convert';
-import 'dart:math';
+import 'dart:math' as math;
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../domain/config.dart';
 import '../domain/baccarat.dart';
+import '../domain/card.dart' as domain;
+import '../domain/config.dart';
 import '../domain/engine.dart';
 import '../domain/strategy.dart';
 
+class RoadPosition {
+  const RoadPosition(this.column, this.row);
+
+  final int column;
+  final int row;
+
+  @override
+  bool operator ==(Object other) =>
+      other is RoadPosition && other.column == column && other.row == row;
+
+  @override
+  int get hashCode => Object.hash(column, row);
+}
+
+class BigRoadCell {
+  const BigRoadCell({
+    required this.position,
+    required this.outcome,
+    this.tieCount = 0,
+  });
+
+  final RoadPosition position;
+  final HandOutcome outcome;
+  final int tieCount;
+
+  BigRoadCell withTie() => BigRoadCell(
+    position: position,
+    outcome: outcome,
+    tieCount: tieCount + 1,
+  );
+}
+
+/// The Big Road is scoped to one table visit, so table moves clear it.
+class BigRoad {
+  static const int rowCount = 6;
+
+  final Map<RoadPosition, BigRoadCell> _cells = {};
+  RoadPosition? _lastPosition;
+  HandOutcome? _lastSide;
+  bool _dragonTail = false;
+
+  List<BigRoadCell> get cells => List.unmodifiable(_cells.values);
+  int get columnCount => _cells.keys.fold<int>(
+    0,
+    (max, position) => position.column + 1 > max ? position.column + 1 : max,
+  );
+
+  void add(HandOutcome outcome) {
+    final last = _lastPosition;
+    if (outcome == HandOutcome.tie) {
+      if (last == null) {
+        const position = RoadPosition(0, 0);
+        final current = _cells[position];
+        _cells[position] = current == null
+            ? const BigRoadCell(
+                position: position,
+                outcome: HandOutcome.tie,
+                tieCount: 1,
+              )
+            : current.withTie();
+      } else {
+        _cells[last] = _cells[last]!.withTie();
+      }
+      return;
+
+    }
+    if (last == null) {
+      final first = _nextFreeInRow(0, 0);
+      _place(first, outcome);
+      _lastPosition = first;
+      _lastSide = outcome;
+      return;
+    }
+
+    late RoadPosition next;
+    if (outcome == _lastSide) {
+      if (_dragonTail || last.row == rowCount - 1) {
+        _dragonTail = true;
+        next = _nextFreeInRow(last.column + 1, last.row);
+      } else {
+        final down = RoadPosition(last.column, last.row + 1);
+        if (!_cells.containsKey(down)) {
+          next = down;
+        } else {
+          _dragonTail = true;
+          next = _nextFreeInRow(last.column + 1, last.row);
+        }
+      }
+    } else {
+      _dragonTail = false;
+      next = _nextFreeInRow(last.column + 1, 0);
+    }
+
+    _place(next, outcome);
+    _lastPosition = next;
+    _lastSide = outcome;
+  }
+
+  void clear() {
+    _cells.clear();
+    _lastPosition = null;
+    _lastSide = null;
+    _dragonTail = false;
+  }
+
+  void _place(RoadPosition position, HandOutcome outcome) {
+    _cells[position] = BigRoadCell(position: position, outcome: outcome);
+  }
+
+  RoadPosition _nextFreeInRow(int column, int row) {
+    var candidate = RoadPosition(column, row);
+    while (_cells.containsKey(candidate)) {
+      candidate = RoadPosition(candidate.column + 1, row);
+    }
+    return candidate;
+  }
+}
+
+class _VisibleCard {
+  const _VisibleCard({required this.isPlayer, required this.card});
+
+  final bool isPlayer;
+  final domain.Card card;
+}
+
+class GameReplayHelpers {
+  static int speedFromSlider(double value) =>
+      math.pow(100, value.clamp(0.0, 1.0)).round().clamp(1, 100).toInt();
+
+  static double sliderFromSpeed(int speed) =>
+      math.log(speed.clamp(1, 100)) / math.log(100);
+
+  static Duration cardDelay(int speed) {
+    final bounded = speed.clamp(1, 100);
+    if (bounded >= 25) return Duration.zero;
+    return Duration(milliseconds: (400 ~/ bounded).clamp(1, 400).toInt());
+  }
+
+  static List<_VisibleCard> _dealOrder(DetailedHandLog hand) {
+    final cards = <_VisibleCard>[];
+    if (hand.playerCards.isNotEmpty) {
+      cards.add(_VisibleCard(isPlayer: true, card: hand.playerCards[0]));
+    }
+    if (hand.bankerCards.isNotEmpty) {
+      cards.add(_VisibleCard(isPlayer: false, card: hand.bankerCards[0]));
+    }
+    if (hand.playerCards.length > 1) {
+      cards.add(_VisibleCard(isPlayer: true, card: hand.playerCards[1]));
+    }
+    if (hand.bankerCards.length > 1) {
+      cards.add(_VisibleCard(isPlayer: false, card: hand.bankerCards[1]));
+    }
+    if (hand.playerCards.length > 2) {
+      cards.add(_VisibleCard(isPlayer: true, card: hand.playerCards[2]));
+    }
+    if (hand.bankerCards.length > 2) {
+      cards.add(_VisibleCard(isPlayer: false, card: hand.bankerCards[2]));
+    }
+    return List.unmodifiable(cards);
+  }
+
+  static List<int> indexesForSkip({
+    required int? activeIndex,
+    required int nextIndex,
+    required int handCount,
+  }) => List.unmodifiable([
+    if (activeIndex != null) activeIndex,
+    if (nextIndex < handCount) nextIndex,
+  ]);
+}
+
+class GamePage extends StatefulWidget {
+  const GamePage({super.key, required this.config, this.onHome});
+
+  final SimulatorConfig config;
+  final VoidCallback? onHome;
+
+  @override
+  State<GamePage> createState() => _GamePageState();
+}
+
+class _GamePageState extends State<GamePage> {
+  final SimulationEngine _engine = const SimulationEngine();
+  final TextEditingController _seedController = TextEditingController();
+  final BigRoad _road = BigRoad();
+  final List<_VisibleCard> _visibleCards = [];
+  final List<DetailedHandLog> _hands = [];
+  Timer? _timer;
+  Timer? _noticeTimer;
+  SimulationResult? _result;
+  DetailedHandLog? _displayedHand;
+  DetailedHandLog? _activeHand;
+  SimulatorConfig? _runConfig;
+  int? _activeIndex;
+  int? _playedSeed;
+  int _nextHandIndex = 0;
+  int _speed = 1;
+  bool _loading = false;
+  bool _playing = false;
+  bool _finished = false;
+  bool _showRoad = true;
+  String? _notice;
+
+  @override
+  void initState() {
+    super.initState();
+    _seedController.text = widget.config.masterSeed.toString();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _noticeTimer?.cancel();
+    _seedController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _play() async {
+    if (_loading || _finished) return;
+    if (_result == null) {
+      await _prepareAndPlay();
+      return;
+    }
+    if (_playing) {
+      _timer?.cancel();
+      setState(() => _playing = false);
+      return;
+    }
+    setState(() => _playing = true);
+    if (_activeHand == null) {
+      _startNextHand();
+    } else {
+      _scheduleCard();
+    }
+  }
+
+  Future<void> _prepareAndPlay() async {
+    final seed = int.tryParse(_seedController.text);
+    if (seed == null || seed < 0 || seed > 0xffffffff) {
+      _showMessage("シードは0〜4,294,967,295で入力してください");
+      return;
+    }
+    final config = presetConfig(
+      CasinoPreset.paradiseCity,
+      widget.config.copyWith(masterSeed: seed, sessionCount: 1),
+    );
+    final errors = config.validate();
+    if (errors.isNotEmpty) {
+      _showMessage(errors.first);
+      return;
+    }
+
+    _timer?.cancel();
+    setState(() {
+      _loading = true;
+      _playing = true;
+      _finished = false;
+      _notice = null;
+    });
+    try {
+      final result = await _engine.run(config, collectDetails: true);
+      if (!mounted) return;
+      setState(() {
+        _result = result;
+        _runConfig = config;
+        _playedSeed = seed;
+        _hands
+          ..clear()
+          ..addAll(result.sessions.isEmpty ? const [] : result.sessions.first.details);
+        _nextHandIndex = 0;
+        _activeHand = null;
+        _activeIndex = null;
+        _displayedHand = null;
+        _visibleCards.clear();
+        _road.clear();
+        _loading = false;
+      });
+      if (_hands.isEmpty) {
+        setState(() {
+          _playing = false;
+          _finished = true;
+        });
+      } else {
+        _startNextHand();
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _playing = false;
+        });
+        _showMessage("ゲームを準備できませんでした: $error");
+      }
+    }
+  }
+
+  void _startNextHand() {
+    if (_nextHandIndex >= _hands.length) {
+      setState(() {
+        _activeHand = null;
+        _activeIndex = null;
+        _playing = false;
+        _finished = true;
+      });
+      return;
+    }
+    final index = _nextHandIndex++;
+    setState(() {
+      _activeIndex = index;
+      _activeHand = _hands[index];
+      _displayedHand = _activeHand;
+      _visibleCards.clear();
+    });
+    if (_playing) _scheduleCard();
+  }
+
+  void _scheduleCard() {
+    final hand = _activeHand;
+    if (!_playing || hand == null) return;
+    final sequence = GameReplayHelpers._dealOrder(hand);
+    if (_visibleCards.length >= sequence.length) {
+      _completeHand();
+      return;
+    }
+    _timer?.cancel();
+    _timer = Timer(GameReplayHelpers.cardDelay(_speed), () {
+      if (!mounted || !_playing || _activeHand == null) return;
+      setState(() => _visibleCards.add(sequence[_visibleCards.length]));
+      if (_visibleCards.length >= sequence.length) {
+        _completeHand();
+      } else {
+        _scheduleCard();
+      }
+    });
+  }
+
+  void _completeHand({bool continuePlayback = true}) {
+    final hand = _activeHand;
+    if (hand == null) return;
+    _timer?.cancel();
+    _road.add(hand.outcome);
+    final next = _nextHandIndex < _hands.length ? _hands[_nextHandIndex] : null;
+    String? notice;
+    if (hand.movedToNewTable) {
+      // Real casinos use a fresh Big Road at a new table.
+      _road.clear();
+      notice = next == null ? "卓移動・新シュー" : "${next.stage.japanese}へ移動・新シュー";
+    } else if (hand.startedNewShoe) {
+      notice = "新シュー";
+    }
+    setState(() {
+      _activeHand = null;
+      _activeIndex = null;
+      _displayedHand = hand;
+      _visibleCards
+        ..clear()
+        ..addAll(GameReplayHelpers._dealOrder(hand));
+      if (notice != null) _notice = notice;
+      if (_nextHandIndex >= _hands.length) {
+        _finished = true;
+        _playing = false;
+      }
+    });
+    if (notice != null) {
+      _noticeTimer?.cancel();
+      _noticeTimer = Timer(const Duration(seconds: 3), () {
+        if (mounted && _notice == notice) setState(() => _notice = null);
+      });
+    }
+    if (continuePlayback && _playing && !_finished) {
+      _timer = Timer(Duration.zero, _startNextHand);
+    }
+  }
+
+  void _skipToNextHand() {
+    final indexes = GameReplayHelpers.indexesForSkip(
+      activeIndex: _activeIndex,
+      nextIndex: _nextHandIndex,
+      handCount: _hands.length,
+    );
+    if (indexes.isEmpty) return;
+    final resumeAfterSkip = _playing;
+    _timer?.cancel();
+    setState(() => _playing = false);
+
+    for (final index in indexes) {
+      if (_activeIndex == index && _activeHand != null) {
+        setState(
+          () => _visibleCards
+            ..clear()
+            ..addAll(GameReplayHelpers._dealOrder(_activeHand!)),
+        );
+        _completeHand(continuePlayback: false);
+      } else if (index == _nextHandIndex) {
+        _startNextHand();
+        if (_activeHand != null) {
+          setState(
+            () => _visibleCards
+              ..clear()
+              ..addAll(GameReplayHelpers._dealOrder(_activeHand!)),
+          );
+          _completeHand(continuePlayback: false);
+        }
+      }
+    }
+
+    if (resumeAfterSkip && !_finished) {
+      setState(() => _playing = true);
+      _timer = Timer(const Duration(milliseconds: 100), _startNextHand);
+    }
+  }
+
+  void _reset() {
+    _timer?.cancel();
+    _noticeTimer?.cancel();
+    _road.clear();
+    setState(() {
+      _result = null;
+      _runConfig = null;
+      _playedSeed = null;
+      _hands.clear();
+      _visibleCards.clear();
+      _displayedHand = null;
+      _activeHand = null;
+      _activeIndex = null;
+      _nextHandIndex = 0;
+      _playing = false;
+      _finished = false;
+      _loading = false;
+      _notice = null;
+    });
+  }
+
+  void _restartSameSession() {
+    if (_result == null) {
+      _prepareAndPlay();
+      return;
+    }
+    _timer?.cancel();
+    _noticeTimer?.cancel();
+    _road.clear();
+    setState(() {
+      _nextHandIndex = 0;
+      _activeHand = null;
+      _activeIndex = null;
+      _displayedHand = null;
+      _visibleCards.clear();
+      _playing = true;
+      _finished = false;
+      _notice = null;
+    });
+    _startNextHand();
+  }
+
+  void _changeSpeed(double value) {
+    final speed = GameReplayHelpers.speedFromSlider(value);
+    if (speed == _speed) return;
+    setState(() => _speed = speed);
+    if (_playing && _activeHand != null) _scheduleCard();
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  List<domain.Card> _cardsFor(bool player) => _visibleCards
+      .where((entry) => entry.isPlayer == player)
+      .map((entry) => entry.card)
+      .toList();
+
+  int _totalFor(bool player) =>
+      _cardsFor(player).fold<int>(0, (sum, card) => sum + card.baccaratValue) % 10;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text("ゲーム画面"),
+      backgroundColor: const Color(0xff10253d),
+      foregroundColor: Colors.white,
+      leading: IconButton(
+        tooltip: "ホームへ戻る",
+        onPressed: widget.onHome ?? () => Navigator.of(context).maybePop(),
+        icon: const Icon(Icons.home_outlined),
+      ),
+    ),
+    body: LayoutBuilder(
+      builder: (context, constraints) => Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1080),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 36),
+            children: [
+              _seedPanel(),
+              const SizedBox(height: 12),
+              _controlPanel(),
+              const SizedBox(height: 12),
+              if (_notice != null) _noticePanel(),
+              _tablePanel(constraints.maxWidth < 620),
+              const SizedBox(height: 12),
+              _statusPanel(),
+              if (_showRoad) ...[
+                const SizedBox(height: 12),
+                _roadPanel(),
+              ],
+              if (_finished && _result != null) ...[
+                const SizedBox(height: 12),
+                _resultPanel(),
+              ],
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _seedPanel() => Card(
+    elevation: 0,
+    child: Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text("シード指定", style: TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _seedController,
+                  enabled: !_loading && _result == null,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    labelText: "シード",
+                    hintText: "0〜4,294,967,295",
+                    prefixIcon: Icon(Icons.tag),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  "現在のシード: ${_playedSeed ?? (_seedController.text.isEmpty ? "未設定" : _seedController.text)}",
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            "同じシードと条件で同じシューを再生できます。Paradise City風の手順を使います。",
+            style: TextStyle(color: Color(0xff667085), fontSize: 12),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _controlPanel() => Card(
+    elevation: 0,
+    child: Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.icon(
+                onPressed: _loading || _finished ? null : _play,
+                icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
+                label: Text(_loading ? "準備中…" : _playing ? "一時停止" : "再生／再開"),
+              ),
+              OutlinedButton.icon(
+                onPressed: _loading ||
+                        _result == null ||
+                        (_activeHand == null && _nextHandIndex >= _hands.length)
+                    ? null
+                    : _skipToNextHand,
+                icon: const Icon(Icons.skip_next),
+                label: const Text("次ハンドへスキップ"),
+              ),
+              OutlinedButton.icon(
+                onPressed: _loading ? null : _reset,
+                icon: const Icon(Icons.restart_alt),
+                label: const Text("リセット"),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => setState(() => _showRoad = !_showRoad),
+                icon: Icon(_showRoad ? Icons.visibility_off : Icons.visibility),
+                label: Text(_showRoad ? "大路 OFF" : "大路 ON"),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const Text("速度"),
+              Expanded(
+                child: Slider(
+                  value: GameReplayHelpers.sliderFromSpeed(_speed),
+                  min: 0,
+                  max: 1,
+                  divisions: 100,
+                  label: "${_speed}倍",
+                  onChanged: _changeSpeed,
+                ),
+              ),
+              SizedBox(width: 58, child: Text("${_speed}倍", textAlign: TextAlign.end)),
+            ],
+          ),
+          if (_loading) const LinearProgressIndicator(),
+        ],
+      ),
+    ),
+  );
+
+  Widget _noticePanel() => Container(
+    margin: const EdgeInsets.only(bottom: 12),
+    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+    decoration: BoxDecoration(
+      color: const Color(0xfffff2cc),
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: const Color(0xfff0cf75)),
+    ),
+    child: Row(
+      children: [
+        const Icon(Icons.swap_horiz, color: Color(0xff8a5a00)),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(_notice!, style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xff704900))),
+        ),
+      ],
+    ),
+  );
+
+  Widget _tablePanel(bool compact) {
+    final playerCards = _cardsFor(true);
+    final bankerCards = _cardsFor(false);
+    final revealed = _activeHand == null && _displayedHand != null;
+    final outcome = revealed ? _displayedHand!.outcome : null;
+    return Container(
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        gradient: const LinearGradient(
+          colors: [Color(0xff075342), Color(0xff0b6a4f)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        boxShadow: const [
+          BoxShadow(color: Color(0x22000000), blurRadius: 14, offset: Offset(0, 6)),
+        ],
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.casino_outlined, color: Colors.white70),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text("PARADISE CITY  ·  BACCARAT", style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, letterSpacing: 1)),
+              ),
+              Text(_displayedHand == null ? "待機中" : "HAND ${_displayedHand!.hand}", style: const TextStyle(color: Colors.white70)),
+            ],
+          ),
+          const SizedBox(height: 16),
+          if (compact) ...[
+            _handPanel("PLAYER", playerCards, _totalFor(true), const Color(0xff81b7ff)),
+            const Divider(color: Colors.white24, height: 24),
+            _handPanel("BANKER", bankerCards, _totalFor(false), const Color(0xffff9e9e)),
+          ] else
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: _handPanel("PLAYER", playerCards, _totalFor(true), const Color(0xff81b7ff))),
+                const SizedBox(width: 20),
+                Expanded(child: _handPanel("BANKER", bankerCards, _totalFor(false), const Color(0xffff9e9e))),
+              ],
+            ),
+          if (outcome != null) ...[
+            const SizedBox(height: 16),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+              decoration: BoxDecoration(
+                color: outcome == HandOutcome.playerWin
+                    ? const Color(0xff286fba)
+                    : outcome == HandOutcome.bankerWin
+                        ? const Color(0xffc93f4b)
+                        : const Color(0xff32844e),
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: Text((outcome == HandOutcome.tie ? "タイ" : "${outcome.japanese}勝ち"), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 17)),
+            ),
+          ] else if (_activeHand != null) ...[
+            const SizedBox(height: 10),
+            const Text("カード配布中…", style: TextStyle(color: Colors.white70)),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _handPanel(String title, List<domain.Card> cards, int total, Color accent) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(title, style: TextStyle(color: accent, fontWeight: FontWeight.w800, letterSpacing: 1.2)),
+              const Spacer(),
+              Text("$total", style: const TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w800)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 7,
+            runSpacing: 7,
+            children: [
+              for (final card in cards)
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 180),
+                  transitionBuilder: (child, animation) => ScaleTransition(scale: animation, child: child),
+                  child: _PlayingCard(key: ValueKey(card), card: card),
+                ),
+              if (cards.isEmpty) const _EmptyCard(),
+            ],
+          ),
+        ],
+      );
+
+  Widget _statusPanel() {
+    final log = _displayedHand;
+    final config = _runConfig ?? widget.config;
+    final active = _activeHand != null;
+    final previous = active && _activeIndex != null && _activeIndex! > 0
+        ? _hands[_activeIndex! - 1]
+        : null;
+    final step = log?.lossStepAtBet ?? 0;
+    final betLabel = switch (log?.betOn) {
+      BetSide.player => "プレイヤー",
+      BetSide.banker => "バンカー",
+      BetSide.tie => "タイ",
+      null => "プレイヤー",
+    };
+    final balance = active
+        ? previous?.balance ?? config.initialBankroll.toDouble()
+        : log?.balance ?? config.initialBankroll.toDouble();
+    final cycleCount = active ? (previous?.cycleCount ?? 0) : (log?.cycleCount ?? 0);
+    final tableMoves = active ? (log?.tableMoves ?? 0) : (log?.tableMovesAfterHand ?? 0);
+    final shoe = active ? (log?.shoe ?? 1) : (log?.shoeAfterHand ?? 1);
+    final remaining = active ? log?.cardsRemainingBeforeHand ?? 0 : log?.cardsRemaining ?? 0;
+    return Column(
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            _GameMetricCard("STAGE", log?.stage.japanese ?? "Stage 1", Icons.layers_outlined),
+            _GameMetricCard("ベット", (log?.bet ?? config.baseUnit).toStringAsFixed(2), Icons.payments_outlined),
+            _GameMetricCard("残高", balance.toStringAsFixed(2), Icons.account_balance_wallet_outlined),
+            _GameMetricCard("サイクル", "$cycleCount", Icons.loop),
+            _GameMetricCard("卓移動", "$tableMoves", Icons.swap_horiz),
+            _GameMetricCard("シュー", "$shoe  /  残り $remaining枚", Icons.style_outlined),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Card(
+          elevation: 0,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text("倍賭け進行  ·  $betLabelにベット", style: const TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (var i = 0; i <= config.maxSteps; i++)
+                      _StepChip(
+                        amount: betForStep(
+                          step: i,
+                          baseUnit: config.baseUnit,
+                          multiplier: config.multiplier,
+                          maxBet: config.maxBet,
+                          maxSteps: config.maxSteps,
+                        ),
+                        active: i == step,
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _roadPanel() {
+    final byPosition = {for (final cell in _road.cells) cell.position: cell};
+    final columns = math.max(1, _road.columnCount);
+    return Card(
+      elevation: 0,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.grid_on, color: Color(0xff176b62)),
+                const SizedBox(width: 8),
+                const Expanded(child: Text("大路  ·  Big Road", style: TextStyle(fontWeight: FontWeight.w800))),
+                Text("${_road.cells.length}件"),
+              ],
+            ),
+            const SizedBox(height: 4),
+            const Text("プレイヤー=青、バンカー=赤、タイ=緑の斜線。卓移動で大路をリセットします。", style: TextStyle(color: Color(0xff667085), fontSize: 12)),
+            const SizedBox(height: 10),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var column = 0; column < columns; column++)
+                    Column(
+                      children: [
+                        for (var row = 0; row < BigRoad.rowCount; row++)
+                          SizedBox(
+                            width: 30,
+                            height: 30,
+                            child: Center(
+                              child: byPosition[RoadPosition(column, row)] == null
+                                  ? const SizedBox.shrink()
+                                  : _RoadMarker(cell: byPosition[RoadPosition(column, row)]!),
+                            ),
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _resultPanel() {
+    final session = _result!.sessions.isEmpty ? null : _result!.sessions.first;
+    final reason = session?.endReason.japanese ?? "終了";
+    return Card(
+      color: const Color(0xffe8f4ee),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text("セッション終了：$reason", style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800)),
+            const SizedBox(height: 6),
+            Text("最終残高 ${(session?.finalBalance ?? 0).toStringAsFixed(2)}  ·  損益 ${(session?.netResult ?? 0).toStringAsFixed(2)}"),
+            Text("ハンド ${session?.handCount ?? 0}  ·  卓移動 ${session?.tableMoves ?? 0}  ·  サイクル ${session?.cycleCount ?? 0}"),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(onPressed: _restartSameSession, icon: const Icon(Icons.replay), label: const Text("同じ条件でもう一度")),
+                OutlinedButton.icon(onPressed: widget.onHome ?? () => Navigator.of(context).maybePop(), icon: const Icon(Icons.home_outlined), label: const Text("ホームへ戻る")),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _GameMetricCard extends StatelessWidget {
+  const _GameMetricCard(this.label, this.value, this.icon);
+
+  final String label;
+  final String value;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 168,
+    child: Card(
+      elevation: 0,
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(11),
+        child: Row(
+          children: [
+            Icon(icon, color: const Color(0xff176b62), size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: const TextStyle(color: Color(0xff667085), fontSize: 11)),
+                  Text(value, style: const TextStyle(fontWeight: FontWeight.w700)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _StepChip extends StatelessWidget {
+  const _StepChip({required this.amount, required this.active});
+
+  final double amount;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+    decoration: BoxDecoration(
+      color: active ? const Color(0xff176b62) : const Color(0xfff1f4f6),
+      borderRadius: BorderRadius.circular(18),
+      border: Border.all(color: active ? const Color(0xff176b62) : const Color(0xffd6dee5)),
+    ),
+    child: Text(
+      amount == amount.roundToDouble() ? amount.toInt().toString() : amount.toStringAsFixed(2),
+      style: TextStyle(color: active ? Colors.white : const Color(0xff344054), fontWeight: FontWeight.w700),
+    ),
+  );
+}
+
+class _PlayingCard extends StatelessWidget {
+  const _PlayingCard({super.key, required this.card});
+
+  final domain.Card card;
+
+  @override
+  Widget build(BuildContext context) {
+    final red = card.suit == domain.Suit.hearts || card.suit == domain.Suit.diamonds;
+    final color = red ? const Color(0xffc62835) : const Color(0xff18212b);
+    return Container(
+      width: 58,
+      height: 86,
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+      decoration: BoxDecoration(
+        color: const Color(0xfffffefb),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xffd5d8dc)),
+        boxShadow: const [BoxShadow(color: Color(0x33000000), blurRadius: 4, offset: Offset(1, 2))],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(card.rank.shortName, style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 16, height: 1)),
+          Text(card.suit.mark, style: TextStyle(color: color, fontSize: 13, height: 1)),
+          Expanded(child: Center(child: Text(card.suit.mark, style: TextStyle(color: color, fontSize: 30, height: 1)))),
+        ],
+      ),
+    );
+  }
+}
+
+class _EmptyCard extends StatelessWidget {
+  const _EmptyCard();
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 58,
+    height: 86,
+    decoration: BoxDecoration(
+      color: Colors.white.withValues(alpha: 0.08),
+      borderRadius: BorderRadius.circular(8),
+      border: Border.all(color: Colors.white38),
+    ),
+    child: const Center(child: Icon(Icons.style_outlined, color: Colors.white54)),
+  );
+}
+
+class _RoadMarker extends StatelessWidget {
+  const _RoadMarker({required this.cell});
+
+  final BigRoadCell cell;
+
+  @override
+  Widget build(BuildContext context) {
+    final initialTie = cell.outcome == HandOutcome.tie;
+    final color = initialTie
+        ? const Color(0xff25945b)
+        : cell.outcome == HandOutcome.playerWin
+            ? const Color(0xff347ec1)
+            : const Color(0xffd14954);
+    return SizedBox(
+      width: 23,
+      height: 23,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: initialTie ? color : Colors.transparent,
+                border: Border.all(color: color, width: 2.5),
+              ),
+            ),
+          ),
+          if (cell.tieCount > 0 && !initialTie)
+            Positioned.fill(child: CustomPaint(painter: _TieSlashPainter())),
+          if (cell.tieCount > 1)
+            Positioned(
+              right: -2,
+              bottom: -3,
+              child: Text("${cell.tieCount}", style: const TextStyle(fontSize: 8, color: Color(0xff187342), fontWeight: FontWeight.w800)),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TieSlashPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = const Color(0xff1d9a59)
+      ..strokeWidth = 2.5
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(Offset(size.width * 0.2, size.height * 0.8), Offset(size.width * 0.8, size.height * 0.2), paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+}
+// Game playback and table displays are implemented below.
 class SimulatorPage extends StatefulWidget {
   const SimulatorPage({super.key, this.onHome});
   final VoidCallback? onHome;
@@ -1197,6 +2240,20 @@ class HomePage extends StatelessWidget {
             ),
             const SizedBox(height: 14),
             _HomeAction(
+              title: "ゲーム画面で見る",
+              description: "カードの配布と大路を1ハンドずつ再生します",
+              icon: Icons.style_outlined,
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => GamePage(
+                    config: const SimulatorConfig(sessionCount: 1),
+                    onHome: () => Navigator.of(context).popUntil((route) => route.isFirst),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            _HomeAction(
               title: "詳細シミュレーション",
               description: "資金・カジノ手順・実行条件を細かく設定します",
               icon: Icons.tune,
@@ -1293,8 +2350,10 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
   int? _seed;
   double _progress = 0;
   bool _running = false;
+
   int get _stepCount => _budget?.bankruptcy == true ? 3 : 4;
   int get _displayStep => _step == 3 ? _stepCount : _step + 1;
+
   void _back() {
     if (_step == 0) {
       widget.onHome();
@@ -1304,14 +2363,12 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
         ? (_budget?.bankruptcy == true ? 1 : 2)
         : _step - 1);
   }
-  Future<void> _run() async {
-    final budget = _budget;
-    final strategy = _strategy;
-    if (budget == null || strategy == null) return;
-    final seed = Random.secure().nextInt(0x100000000);
+
+  SimulatorConfig _configForSeed(int seed) {
+    final budget = _budget!;
+    final strategy = _strategy!;
     final isBankruptcy = budget.bankruptcy;
-    // 1+2+4+...+256 = 511 units; nine consecutive losses end a session.
-    final config = presetConfig(
+    return presetConfig(
       CasinoPreset.paradiseCity,
       SimulatorConfig(
         masterSeed: seed,
@@ -1330,6 +2387,27 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
         casinoPreset: CasinoPreset.paradiseCity,
       ),
     );
+  }
+
+  void _openGame() {
+    if (_budget == null || _strategy == null) return;
+    final seed = math.Random.secure().nextInt(0x100000000);
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => GamePage(
+          config: _configForSeed(seed),
+          onHome: () => Navigator.of(context).popUntil((route) => route.isFirst),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _run() async {
+    final budget = _budget;
+    final strategy = _strategy;
+    if (budget == null || strategy == null) return;
+    final seed = math.Random.secure().nextInt(0x100000000);
+    final config = _configForSeed(seed);
     final token = CancellationToken();
     setState(() {
       _running = true;
@@ -1348,7 +2426,9 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
       if (mounted) setState(() => _result = result);
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("実行できませんでした: $error")));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("実行できませんでした: $error")),
+        );
       }
     } finally {
       if (mounted) {
@@ -1478,6 +2558,16 @@ class _SimpleWizardPageState extends State<SimpleWizardPage> {
             icon: const Icon(Icons.play_arrow),
             label: const Text("シミュレーションを実行"),
             style: FilledButton.styleFrom(backgroundColor: const Color(0xff176b62), padding: const EdgeInsets.symmetric(vertical: 18), textStyle: const TextStyle(fontSize: 17)),
+          ),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            onPressed: _running ? null : _openGame,
+            icon: const Icon(Icons.style_outlined),
+            label: const Text("ゲーム画面で再生"),
+            style: OutlinedButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
           ),
         ),
         if (_running) ...[
