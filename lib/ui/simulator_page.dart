@@ -150,6 +150,18 @@ class GameReplayHelpers {
     return Duration(milliseconds: (400 ~/ bounded).clamp(1, 400).toInt());
   }
 
+  static Duration resultPause(int speed) {
+    // Show a 700 ms result at 1x; keep a 50 ms flash even at 100x.
+    final milliseconds = (700 / speed.clamp(1, 100)).round().clamp(50, 700);
+    return Duration(milliseconds: milliseconds.toInt());
+  }
+
+  static String resultLabel(HandOutcome outcome) => switch (outcome) {
+    HandOutcome.playerWin => 'PLAYER WINS!!',
+    HandOutcome.bankerWin => 'BANKER WINS!!',
+    HandOutcome.tie => 'TIE',
+  };
+
   static List<_VisibleCard> _dealOrder(DetailedHandLog hand) {
     final cards = <_VisibleCard>[];
     if (hand.playerCards.isNotEmpty) {
@@ -212,6 +224,7 @@ class _GamePageState extends State<GamePage> {
   bool _loading = false;
   bool _playing = false;
   bool _finished = false;
+  bool _waitingForNextHand = false;
   bool _showRoad = true;
   String? _notice;
 
@@ -241,7 +254,7 @@ class _GamePageState extends State<GamePage> {
       return;
     }
     setState(() => _playing = true);
-    if (_activeHand == null) {
+    if (_waitingForNextHand || _activeHand == null) {
       _startNextHand();
     } else {
       _scheduleCard();
@@ -315,11 +328,13 @@ class _GamePageState extends State<GamePage> {
         _activeIndex = null;
         _playing = false;
         _finished = true;
+        _waitingForNextHand = false;
       });
       return;
     }
     final index = _nextHandIndex++;
     setState(() {
+      _waitingForNextHand = false;
       _activeIndex = index;
       _activeHand = _hands[index];
       _displayedHand = _activeHand;
@@ -354,6 +369,7 @@ class _GamePageState extends State<GamePage> {
     _timer?.cancel();
     _road.add(hand.outcome);
     final next = _nextHandIndex < _hands.length ? _hands[_nextHandIndex] : null;
+    final waitForNextHand = continuePlayback && _playing && next != null;
     String? notice;
     if (hand.movedToNewTable) {
       // Real casinos use a fresh Big Road at a new table.
@@ -369,6 +385,7 @@ class _GamePageState extends State<GamePage> {
       _visibleCards
         ..clear()
         ..addAll(GameReplayHelpers._dealOrder(hand));
+      _waitingForNextHand = waitForNextHand;
       if (notice != null) _notice = notice;
       if (_nextHandIndex >= _hands.length) {
         _finished = true;
@@ -381,12 +398,21 @@ class _GamePageState extends State<GamePage> {
         if (mounted && _notice == notice) setState(() => _notice = null);
       });
     }
-    if (continuePlayback && _playing && !_finished) {
-      _timer = Timer(Duration.zero, _startNextHand);
+    if (waitForNextHand) {
+      _timer = Timer(GameReplayHelpers.resultPause(_speed), () {
+        if (!mounted || !_playing || !_waitingForNextHand) return;
+        _startNextHand();
+      });
     }
   }
 
   void _skipToNextHand() {
+    if (_waitingForNextHand) {
+      _timer?.cancel();
+      setState(() => _waitingForNextHand = false);
+      _startNextHand();
+      return;
+    }
     final indexes = GameReplayHelpers.indexesForSkip(
       activeIndex: _activeIndex,
       nextIndex: _nextHandIndex,
@@ -440,6 +466,7 @@ class _GamePageState extends State<GamePage> {
       _nextHandIndex = 0;
       _playing = false;
       _finished = false;
+      _waitingForNextHand = false;
       _loading = false;
       _notice = null;
     });
@@ -461,6 +488,7 @@ class _GamePageState extends State<GamePage> {
       _visibleCards.clear();
       _playing = true;
       _finished = false;
+      _waitingForNextHand = false;
       _notice = null;
     });
     _startNextHand();
@@ -706,7 +734,18 @@ class _GamePageState extends State<GamePage> {
                         : const Color(0xff32844e),
                 borderRadius: BorderRadius.circular(24),
               ),
-              child: Text((outcome == HandOutcome.tie ? "タイ" : "${outcome.japanese}勝ち"), style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800, fontSize: 17)),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  GameReplayHelpers.resultLabel(outcome),
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 34,
+                    letterSpacing: 1.4,
+                  ),
+                ),
+              ),
             ),
           ] else if (_activeHand != null) ...[
             const SizedBox(height: 10),
