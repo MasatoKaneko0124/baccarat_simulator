@@ -25,6 +25,6 @@ class BaccaratSimulatorApp extends StatelessWidget {
         fillColor: Colors.white,
       ),
     ),
-    home: const SimulatorPage(),
+    home: const HomePage(),
   );
 }

@@ -40,8 +40,13 @@ class DetailedHandLog {
     required this.session,
     required this.hand,
     required this.shoe,
+    required this.shoeAfterHand,
     required this.tableMoves,
+    required this.tableMovesAfterHand,
+    required this.movedToNewTable,
+    required this.startedNewShoe,
     required this.stage,
+    required this.lossStepAtBet,
     required this.betOn,
     required this.bet,
     required this.playerCards,
@@ -50,13 +55,21 @@ class DetailedHandLog {
     required this.bankerTotal,
     required this.outcome,
     required this.balance,
+    required this.cycleCount,
+    required this.cardsRemaining,
+    required this.cardsRemainingBeforeHand,
   });
 
   final int session;
   final int hand;
   final int shoe;
+  final int shoeAfterHand;
   final int tableMoves;
+  final int tableMovesAfterHand;
+  final bool movedToNewTable;
+  final bool startedNewShoe;
   final StrategyStage stage;
+  final int lossStepAtBet;
   final BetSide betOn;
   final double bet;
   final List<Card> playerCards;
@@ -65,21 +78,32 @@ class DetailedHandLog {
   final int bankerTotal;
   final HandOutcome outcome;
   final double balance;
+  final int cycleCount;
+  final int cardsRemaining;
+  final int cardsRemainingBeforeHand;
 
   List<String> toCsvRow() => [
-    '$session',
-    '$hand',
-    '$shoe',
-    '$tableMoves',
+    "$session",
+    "$hand",
+    "$shoe",
+    "$shoeAfterHand",
+    "$tableMoves",
+    "$tableMovesAfterHand",
+    "$movedToNewTable",
+    "$startedNewShoe",
     stage.japanese,
+    "$lossStepAtBet",
     betOn.name,
     _number(bet),
-    playerCards.map((card) => card.shortLabel).join(' '),
-    '$playerTotal',
-    bankerCards.map((card) => card.shortLabel).join(' '),
-    '$bankerTotal',
+    playerCards.map((card) => card.shortLabel).join(" "),
+    "$playerTotal",
+    bankerCards.map((card) => card.shortLabel).join(" "),
+    "$bankerTotal",
     outcome.japanese,
     _number(balance),
+    "$cycleCount",
+    "$cardsRemaining",
+    "$cardsRemainingBeforeHand",
   ];
 }
 
@@ -89,6 +113,8 @@ class SessionRecord {
     required this.netResult,
     required this.handCount,
     required this.tableMoves,
+    required this.cycleCount,
+    required this.cumulativeProfitBeforeBankruptcy,
     required this.endReason,
     required this.details,
   });
@@ -97,6 +123,8 @@ class SessionRecord {
   final double netResult;
   final int handCount;
   final int tableMoves;
+  final int cycleCount;
+  final double? cumulativeProfitBeforeBankruptcy;
   final SessionEndReason endReason;
   final List<DetailedHandLog> details;
 }
@@ -123,7 +151,12 @@ class SimulationResult {
     required this.bankruptcyRate,
     required this.otherTerminationRate,
     required this.expectedNetResult,
+    required this.averageFinalNetResult,
     required this.averageHands,
+    required this.medianHands,
+    required this.averageCycles,
+    required this.averageCumulativeProfit,
+    required this.runUntilBankruptcy,
     required this.averageTableMoves,
     required this.targetReached95Ci,
     required this.expectedNet95Ci,
@@ -140,7 +173,12 @@ class SimulationResult {
   final double bankruptcyRate;
   final double otherTerminationRate;
   final double expectedNetResult;
+  final double averageFinalNetResult;
   final double averageHands;
+  final double medianHands;
+  final double averageCycles;
+  final double averageCumulativeProfit;
+  final bool runUntilBankruptcy;
   final double averageTableMoves;
   final ConfidenceInterval targetReached95Ci;
   final ConfidenceInterval expectedNet95Ci;
@@ -155,8 +193,13 @@ class SimulationResult {
         'session',
         'hand',
         'shoe',
+        'shoe_after_hand',
         'table_moves',
+        'table_moves_after_hand',
+        'moved_to_new_table',
+        'started_new_shoe',
         'stage',
+        'loss_step_at_bet',
         'bet_on',
         'bet',
         'player_cards',
@@ -165,6 +208,9 @@ class SimulationResult {
         'banker_total',
         'outcome',
         'balance',
+        'cycle_count',
+        'cards_remaining',
+        'cards_remaining_before_hand',
       ],
       for (final row in details) row.toCsvRow(),
     ];
@@ -209,7 +255,7 @@ class SimulationEngine {
       }
     }
     final cancelled = cancellationToken?.isCancelled ?? false;
-    return _summarize(config.sessionCount, records, cancelled);
+    return _summarize(config, records, cancelled);
   }
 
   Future<List<ComparisonResult>> runComparisons(
@@ -266,7 +312,7 @@ class SimulationEngine {
         reason = SessionEndReason.bankruptcy;
         break;
       }
-      if (balance >= config.initialBankroll + config.profitTarget) {
+      if (!config.runUntilBankruptcy && balance >= config.initialBankroll + config.profitTarget) {
         reason = SessionEndReason.profitTarget;
         break;
       }
@@ -307,6 +353,10 @@ class SimulationEngine {
           random: decisionRandom,
         ),
       );
+      final cardsRemainingBeforeHand = shoe.cardsRemaining;
+      final handShoeIndex = shoeIndex;
+      final handTableMoves = tableMoves;
+      final lossStepAtBet = lossStep;
       final hand = BaccaratHand.deal(shoe);
       if (hand == null) {
         shoeIndex++;
@@ -340,27 +390,6 @@ class SimulationEngine {
         maxBet: config.maxBet,
         maxSteps: config.maxSteps,
         maxBetLossAction: config.maxBetLossAction,
-      );
-      details.addAll(
-        keepDetails
-            ? [
-                DetailedHandLog(
-                  session: sessionIndex + 1,
-                  hand: hands,
-                  shoe: shoeIndex + 1,
-                  tableMoves: tableMoves,
-                  stage: transition.stageAtBet,
-                  betOn: betOn,
-                  bet: wager,
-                  playerCards: hand.playerCards,
-                  playerTotal: hand.playerTotal,
-                  bankerCards: hand.bankerCards,
-                  bankerTotal: hand.bankerTotal,
-                  outcome: hand.outcome,
-                  balance: balance,
-                ),
-              ]
-            : const [],
       );
 
       if (hand.outcome != HandOutcome.tie) previousOutcome = hand.outcome;
@@ -399,6 +428,7 @@ class SimulationEngine {
         }
       }
 
+      if (keepDetails) details.add(DetailedHandLog(session: sessionIndex + 1, hand: hands, shoe: handShoeIndex + 1, shoeAfterHand: shoeIndex + 1, tableMoves: handTableMoves, tableMovesAfterHand: tableMoves, movedToNewTable: transition.moveToNewTable, startedNewShoe: transition.startNewShoe, stage: transition.stageAtBet, lossStepAtBet: lossStepAtBet, betOn: betOn, bet: wager, playerCards: hand.playerCards, playerTotal: hand.playerTotal, bankerCards: hand.bankerCards, bankerTotal: hand.bankerTotal, outcome: hand.outcome, balance: balance, cycleCount: completedCycles, cardsRemaining: shoe.cardsRemaining, cardsRemainingBeforeHand: cardsRemainingBeforeHand));
       if (reason == null &&
           transition.moveToNewTable &&
           config.maxTableMoves != null &&
@@ -407,7 +437,7 @@ class SimulationEngine {
       }
 
       if (reason != null) break;
-      if (balance >= config.initialBankroll + config.profitTarget) {
+      if (!config.runUntilBankruptcy && balance >= config.initialBankroll + config.profitTarget) {
         reason = SessionEndReason.profitTarget;
       } else if (balance <= 0) {
         reason = SessionEndReason.bankruptcy;
@@ -425,11 +455,31 @@ class SimulationEngine {
       }
     }
 
+    final netResult = balance - config.initialBankroll;
+    var bankruptcyLossSeries = 0.0;
+    for (var step = 0; step <= config.maxSteps; step++) {
+      bankruptcyLossSeries += betForStep(
+        step: step,
+        baseUnit: config.baseUnit,
+        multiplier: config.multiplier,
+        maxBet: config.maxBet,
+        maxSteps: config.maxSteps,
+      );
+    }
+    final endedByBankruptcy =
+        reason == SessionEndReason.bankruptcy ||
+        reason == SessionEndReason.maxBetLoss;
+    final cumulativeProfitBeforeBankruptcy =
+        config.runUntilBankruptcy && endedByBankruptcy
+        ? netResult + bankruptcyLossSeries
+        : null;
     return SessionRecord(
       finalBalance: balance,
-      netResult: balance - config.initialBankroll,
+      netResult: netResult,
       handCount: hands,
       tableMoves: tableMoves,
+      cycleCount: completedCycles + (config.runUntilBankruptcy && endedByBankruptcy ? 1 : 0),
+      cumulativeProfitBeforeBankruptcy: cumulativeProfitBeforeBankruptcy,
       endReason: reason,
       details: List.unmodifiable(details),
     );
@@ -448,7 +498,7 @@ class SimulationEngine {
   );
 
   SimulationResult _summarize(
-    int requested,
+    SimulatorConfig config,
     List<SessionRecord> sessions,
     bool cancelled,
   ) {
@@ -469,6 +519,22 @@ class SimulationEngine {
     final handsMean = count == 0
         ? 0.0
         : sessions.fold<int>(0, (sum, item) => sum + item.handCount) / count;
+    final cyclesMean = count == 0
+        ? 0.0
+        : sessions.fold<int>(0, (sum, item) => sum + item.cycleCount) / count;
+    final sortedHands = sessions.map((item) => item.handCount).toList()..sort();
+    final medianHands = count == 0
+        ? 0.0
+        : count.isOdd
+        ? sortedHands[count ~/ 2].toDouble()
+        : (sortedHands[count ~/ 2 - 1] + sortedHands[count ~/ 2]) / 2;
+    final cumulativeProfits = sessions
+        .map((session) => session.cumulativeProfitBeforeBankruptcy)
+        .whereType<double>()
+        .toList();
+    final cumulativeProfitMean = cumulativeProfits.isEmpty
+        ? 0.0
+        : cumulativeProfits.reduce((a, b) => a + b) / cumulativeProfits.length;
     final movesMean = count == 0
         ? 0.0
         : sessions.fold<int>(0, (sum, item) => sum + item.tableMoves) / count;
@@ -495,13 +561,18 @@ class SimulationEngine {
     final histogram = histogramCounts.entries.toList()
       ..sort((a, b) => a.key.compareTo(b.key));
     return SimulationResult(
-      requestedSessions: requested,
+      requestedSessions: config.sessionCount,
       completedSessions: count,
       wasCancelled: cancelled,
       targetReachedRate: targetRate,
       bankruptcyRate: count == 0 ? 0 : bankruptcies / count,
       otherTerminationRate: count == 0 ? 0 : other / count,
       expectedNetResult: mean,
+      averageFinalNetResult: mean,
+      averageCycles: cyclesMean,
+      medianHands: medianHands,
+      averageCumulativeProfit: cumulativeProfitMean,
+      runUntilBankruptcy: config.runUntilBankruptcy,
       averageHands: handsMean,
       averageTableMoves: movesMean,
       targetReached95Ci: targetInterval,

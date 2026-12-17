@@ -586,4 +586,63 @@ void main() {
     expect(result.wasCancelled, isTrue);
     expect(result.completedSessions, 20);
   });
+  group("破産モードの集計", () {
+    test("破産までのハンド数・サイクル・利益を正しく集計する", () async {
+      const config = SimulatorConfig(
+        masterSeed: 12345,
+        sessionCount: 4,
+        initialBankroll: 511,
+        profitTarget: 1,
+        baseUnit: 1,
+        multiplier: 2,
+        maxBet: 256,
+        maxSteps: 8,
+        maxHands: 1000000,
+        runUntilBankruptcy: true,
+        betTarget: BetTargetPreset.playerFixed,
+      );
+      final result = await const SimulationEngine().run(config);
+      expect(result.completedSessions, 4);
+      expect(result.runUntilBankruptcy, isTrue);
+      expect(result.targetReachedRate, 0);
+      final sortedHands = result.sessions.map((item) => item.handCount).toList()..sort();
+      final averageHands = result.sessions.fold<int>(0, (sum, item) => sum + item.handCount) / 4;
+      final medianHands = (sortedHands[1] + sortedHands[2]) / 2;
+      final averageCycles = result.sessions.fold<int>(0, (sum, item) => sum + item.cycleCount) / 4;
+      final averageNet = result.sessions.fold<double>(0, (sum, item) => sum + item.netResult) / 4;
+      final averageCumulative = result.sessions
+          .map((item) => item.cumulativeProfitBeforeBankruptcy!)
+          .reduce((a, b) => a + b) / 4;
+      expect(result.averageHands, closeTo(averageHands, 1e-9));
+      expect(result.medianHands, closeTo(medianHands, 1e-9));
+      expect(result.averageCycles, closeTo(averageCycles, 1e-9));
+      expect(result.averageFinalNetResult, closeTo(averageNet, 1e-9));
+      expect(result.averageCumulativeProfit, closeTo(averageCumulative, 1e-9));
+      for (final session in result.sessions) {
+        expect(session.endReason, anyOf(SessionEndReason.bankruptcy, SessionEndReason.maxBetLoss));
+        expect(session.cumulativeProfitBeforeBankruptcy, closeTo(session.netResult + 511, 1e-9));
+      }
+    });
+  });
+  test("ゲーム用の1ハンドログは既存セッション結果と一致する", () async {
+    const config = SimulatorConfig(
+      masterSeed: 8675309,
+      sessionCount: 1,
+      initialBankroll: 1000000,
+      profitTarget: 1000000,
+      maxHands: 12,
+      maxBetLossAction: MaxBetLossAction.continueAtMaximum,
+    );
+    final result = await const SimulationEngine().run(
+      config,
+      collectDetails: true,
+    );
+    final session = result.sessions.single;
+    expect(session.handCount, 12);
+    expect(session.details, hasLength(session.handCount));
+    expect(session.details.last.balance, session.finalBalance);
+    expect(session.details.last.cycleCount, session.cycleCount);
+    expect(session.details.every((hand) => hand.cardsRemaining >= 0), isTrue);
+  });
+
 }

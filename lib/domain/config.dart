@@ -51,6 +51,7 @@ class SimulatorConfig {
     this.maxHands,
     this.maxCycles,
     this.maxTableMoves,
+    this.runUntilBankruptcy = false,
     this.maxBetLossAction = MaxBetLossAction.stopSession,
     this.insufficientFundsAction = InsufficientFundsAction.stopSession,
     this.cutCardFromEnd = 14,
@@ -75,6 +76,8 @@ class SimulatorConfig {
   final int? maxHands;
   final int? maxCycles;
   final int? maxTableMoves;
+  /// Disables the profit target and ends after the maximum-bet loss sequence.
+  final bool runUntilBankruptcy;
   final MaxBetLossAction maxBetLossAction;
   final InsufficientFundsAction insufficientFundsAction;
   final int cutCardFromEnd;
@@ -99,6 +102,7 @@ class SimulatorConfig {
     Object? maxHands = _unset,
     Object? maxCycles = _unset,
     Object? maxTableMoves = _unset,
+    bool? runUntilBankruptcy,
     MaxBetLossAction? maxBetLossAction,
     InsufficientFundsAction? insufficientFundsAction,
     int? cutCardFromEnd,
@@ -126,6 +130,7 @@ class SimulatorConfig {
     maxTableMoves: identical(maxTableMoves, _unset)
         ? this.maxTableMoves
         : maxTableMoves as int?,
+    runUntilBankruptcy: runUntilBankruptcy ?? this.runUntilBankruptcy,
     maxBetLossAction: maxBetLossAction ?? this.maxBetLossAction,
     insufficientFundsAction:
         insufficientFundsAction ?? this.insufficientFundsAction,
@@ -153,6 +158,7 @@ class SimulatorConfig {
     'maxHands': maxHands,
     'maxCycles': maxCycles,
     'maxTableMoves': maxTableMoves,
+    'runUntilBankruptcy': runUntilBankruptcy,
     'maxBetLossAction': maxBetLossAction.name,
     'insufficientFundsAction': insufficientFundsAction.name,
     'cutCardFromEnd': cutCardFromEnd,
@@ -193,6 +199,7 @@ class SimulatorConfig {
       maxHands: optionalInt('maxHands'),
       maxCycles: optionalInt('maxCycles'),
       maxTableMoves: optionalInt('maxTableMoves'),
+      runUntilBankruptcy: json['runUntilBankruptcy'] as bool? ?? false,
       maxBetLossAction: enumValue(
         MaxBetLossAction.values,
         json['maxBetLossAction'],
